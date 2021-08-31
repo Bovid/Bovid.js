@@ -1,22 +1,27 @@
-import { Lexer, IYYLoc } from './lexer';
+import { IYYLoc, ILexer, ILexHash } from './lexer';
 import { ParseLocation } from './parse-location';
+import { IYY } from './abstract-parser-generator';
+import { IParseTable } from './ll-generator';
 
 const TERROR = 2;
 const EOF = 1;
 
-interface IDictionary {
-  table: number[][];
-  defaultActions: number[][];
-  performAction: () => void;
-  productions_: number[][];
-  symbols_: number[];
-  terminals_: number[];
+export interface IDictionary {
+  table?: IParseTable[];
+  defaultActions?: number[][];
+  productions_: Array<number| number[]>;
+  symbols_: { [symbol: string]: number };
+  terminals_: ITerminals;
 }
 
-interface IYY<LexerType extends Lexer> {
-  lexer: LexerType;
-  parser: Parser<LexerType>;
-  parseError?: string;
+export interface ITerminals {
+  [id: string]: number;
+}
+
+interface IParserYY<OutputType> extends IYY {
+  lexer: ILexer;
+  parser: Parser<OutputType>;
+  parseError?: Error;
 }
 
 interface IParseError {
@@ -24,62 +29,66 @@ interface IParseError {
 }
 
 interface IParseHash {
-  text: string;
-  token: number[][];
+  text: string | null;
+  token: number[][] | number[] | number | null;
   line: number;
-  loc: IYYLoc;
-  expected: number[];
+  loc: IYYLoc | null;
+  expected: string[];
   recoverable: boolean;
 }
 
 interface IYYVal {
   _$?: ParseLocation;
-  $?: number[];
+  $?: string;
 }
 
-export abstract class Parser<LexerType extends Lexer, OutputType> {
-  table: number[][];
-  stack: number[];
-  defaultActions: number[][];
-  performAction: () => any;
-  productions_: number[][];
-  symbols_: number[];
-  terminals_: number[];
-  tstack: number[];
-  vstack: (number | null)[];
-  lstack: number[];
-  lexer: LexerType;
-  yy: IYY<LexerType>;
-  parseError: string | IParseError;
+export interface IParserAction<OutputType> {
+  yyval: IYYVal;
+  yytext: string | null;
+  yyleng: number;
+  yylineno: number;
+  yy: Partial<IParserYY<OutputType>>;
+  action: number;
+  vstack: (string | null)[];
+  lstack: (IYYLoc | null)[];
+}
 
-  constructor(dict: IDictionary) {
+export class Parser<OutputType> {
+  table?: IParseTable[];
+  stack: (number | number[])[] = [0];
+  defaultActions?: number[][];
+  performAction: (parserAction: IParserAction<OutputType>) => undefined | OutputType;
+  productions_: Array<number| number[]>;
+  symbols_: { [symbol: string]: number };
+  terminals_: { [id: string]: number };
+  tstack: number[] = [];
+  vstack: (number | null)[] = [null];
+  lstack: number[] = [];
+  lexer: ILexer;
+  // yy: Partial<IParserYY<OutputType>>;
+
+  constructor(performAction: (parserAction: IParserAction<OutputType>) => undefined | OutputType, lexer: ILexer, dict: IDictionary) {
+    this.performAction = performAction;
+    this.lexer = lexer;
     this.table = dict.table;
     this.defaultActions = dict.defaultActions;
-    this.performAction = dict.performAction;
     this.productions_ = dict.productions_;
     this.symbols_ = dict.symbols_;
     this.terminals_ = dict.terminals_;
-    this.stack = null;
-    this.tstack = null;
-    this.vstack = null;
-    this.lstack = null;
-    this.lexer = null;
-    this.yy = null;
   }
 
-  lex(): string | number {
-    let token: string | number;
-    token = this.lexer.lex() || EOF;
+  lex(): number {
+    let token: string | number | null = this.lexer.lex() || EOF;
     // if token isn't its numeric value, convert
-    if (typeof token !== 'number') {
-      token = this.symbols_[token] || token;
+    if (typeof token === 'string') {
+      return this.symbols_[token];
     }
     return token;
   }
 
   // Return the rule stack depth where the nearest error rule can be found.
-  // Return FALSE when no error recovery rule was found.
-  locateNearestErrorRecoveryRule(state: number) {
+  // Return Infinity when no error recovery rule was found.
+  locateNearestErrorRecoveryRule(state: number): number {
     const stack = this.stack;
     let stack_probe = stack.length - 1;
     let depth = 0;
@@ -87,14 +96,14 @@ export abstract class Parser<LexerType extends Lexer, OutputType> {
     // try to recover from error
     for (; ;) {
       // check for error recovery rule in this state
-      if ((TERROR.toString()) in this.table[state]) {
+      if (this.table && (TERROR.toString()) in this.table[state]) {
         return depth;
       }
       if (state === 0 || stack_probe < 2) {
-        return false; // No suitable error recovery rule available.
+        return Infinity; // No suitable error recovery rule available.
       }
       stack_probe -= 2; // popStack(1): [symbol, action]
-      state = stack[stack_probe];
+      state = stack[stack_probe] as number;
       ++depth;
     }
   }
@@ -103,10 +112,10 @@ export abstract class Parser<LexerType extends Lexer, OutputType> {
   parse(input: string): OutputType | boolean {
     let stack = this.stack = [0],
         tstack = this.tstack = [], // token stack
-        vstack = this.vstack = [null], // semantic value stack
-        lstack = this.lstack = [], // location stack
+        vstack: (null | string)[] = this.vstack = [null], // semantic value stack
+        lstack: (null | IYYLoc)[] = this.lstack = [], // location stack
         table = this.table,
-        yytext = '',
+        yytext: string | null = '',
         yylineno = 0,
         yyleng = 0,
         recovering = 0;
@@ -114,34 +123,21 @@ export abstract class Parser<LexerType extends Lexer, OutputType> {
     const args = lstack.slice.call(arguments, 1);
 
     //this.reductionCount = this.shiftCount = 0;
-    const lexer = this.lexer;
+    const { lexer, } = this;
     let sharedState = {
-      yy: {} as IYY<LexerType>
+      yy: {
+        // ...this.yy,
+        lexer,
+        parser: this,
+      } as IParserYY<OutputType>
     };
     // copy state
-    for (let k in this.yy) {
-      if (Object.prototype.hasOwnProperty.call(this.yy, k)) {
-        sharedState.yy[k] = this.yy[k];
-      }
-    }
-
     lexer.setInput(input, sharedState.yy);
-    sharedState.yy.lexer = lexer;
-    sharedState.yy.parser = this;
-    
-    if (typeof lexer.yylloc === 'undefined') {
-      lexer.yylloc = {
-        first_column: -1,
-        first_line: -1,
-        last_column: -1,
-        last_line: -1,
-      };
-    }
 
     let yyloc = lexer.yylloc;
     lstack.push(yyloc);
 
-    let ranges = lexer.options && lexer.options.ranges;
+    let ranges = lexer?.options?.ranges;
 
     if (typeof sharedState.yy.parseError === 'function') {
       this.parseError = sharedState.yy.parseError;
@@ -150,51 +146,64 @@ export abstract class Parser<LexerType extends Lexer, OutputType> {
     }
 
     // _token_stack:
-    let symbol, preErrorSymbol, state, action, a, r, yyval: IYYVal = {}, p, len, newState, expected;
+    let symbol: string | number | null = null;
+    let preErrorSymbol;
+    let state: number;
+    let action: number | number[] | 0 | undefined;
+    let a;
+    let r;
+    let yyval: IYYVal = {};
+    let p;
+    let len;
+    let expected;
     while (true) {
       // retrieve state number from top of stack
       state = stack[stack.length - 1];
 
       // use default actions if available
-      if (this.defaultActions[state]) {
+      if (this.defaultActions && this.defaultActions[state]) {
         action = this.defaultActions[state];
       } else {
         if (symbol === null || typeof symbol === 'undefined') {
           symbol = this.lex();
         }
         // read action for current state and first input
-        action = table[state] && table[state][symbol];
+        action = symbol && table && table[state] && table[state][symbol];
       }
 
       _handle_error:
         // handle parse error
-          if (typeof action === 'undefined' || !action.length || !action[0]) {
-            let error_rule_depth;
+          if (typeof action === 'undefined' || !(action as number[]).length || !(action as number[])[0]) {
+            let errorRuleDepth;
             let errStr = '';
 
             if (!recovering) {
               // first see if there's any chance at hitting an error recovery rule:
-              error_rule_depth = this.locateNearestErrorRecoveryRule(state);
+              errorRuleDepth = this.locateNearestErrorRecoveryRule(state);
 
               // Report error
               expected = [];
-              for (p in table[state]) {
-                if (this.terminals_[p] && p > TERROR) {
-                  expected.push(`'${this.terminals_[p]}'`);
+              const errorState = table && table[state];
+              if (errorState) {
+                for (p in errorState) {
+                  if (!errorState.hasOwnProperty(p)) continue;
+                  if (this.terminals_.hasOwnProperty(p) && parseInt(p) > TERROR) {
+                    expected.push(`'${this.terminals_[p]}'`);
+                  }
                 }
               }
-              errStr = 'Parse error on line ' + (yylineno + 1) + ":\n" + lexer.showPosition() + "\nExpecting " + expected.join(', ') + ", got '" + (this.terminals_[symbol] || symbol) + "'";
-              (this.parseError as IParseError)(errStr, {
+              errStr = 'Parse error on line ' + (yylineno + 1) + ":\n" + lexer.showPosition() + "\nExpecting " + expected.join(', ') + ", got '" + (symbol ? this.terminals_[symbol] || symbol : '') + "'";
+              this.parseError(errStr, {
                 text: lexer.match,
-                token: this.terminals_[symbol] || symbol,
+                token: this.terminals_[symbol as number] || symbol,
                 line: lexer.yylineno,
                 loc: yyloc,
-                expected: expected,
-                recoverable: (error_rule_depth !== false)
+                expected,
+                recoverable: (errorRuleDepth !== Infinity)
               });
               throw new Error('Uncaught exception. Is this.parseError setup to throw?');
             } else if (preErrorSymbol !== EOF) {
-              error_rule_depth = this.locateNearestErrorRecoveryRule(state);
+              errorRuleDepth = this.locateNearestErrorRecoveryRule(state);
             }
 
             // just recovered from another error
@@ -212,32 +221,32 @@ export abstract class Parser<LexerType extends Lexer, OutputType> {
             }
 
             // try to recover from error
-            if (error_rule_depth === false) {
+            if (errorRuleDepth === undefined || errorRuleDepth === Infinity) {
               throw new Error(errStr || 'Parsing halted. No suitable error recovery rule available.');
             }
-            this.popStack(error_rule_depth);
+            this.popStack(errorRuleDepth);
 
             preErrorSymbol = (symbol === TERROR ? null : symbol); // save the lookahead token
             symbol = TERROR;     // insert generic error symbol as new lookahead
             state = stack[stack.length - 1];
-            action = table[state] && table[state][TERROR];
+            action = table && table[state] && table[state][TERROR];
             recovering = 3; // allow 3 real symbols to be shifted before reporting a new error
           }
 
       // this shouldn't happen, unless resolve defaults are off
-      if (action[0] instanceof Array && action.length > 1) {
+      if (((action as unknown) as number[][])[0] instanceof Array && ((action as unknown) as number[]).length > 1) {
         throw new Error(`Parse Error: multiple actions possible at state: ${state}, token: ${symbol}`);
       }
 
-      switch (action[0]) {
+      switch (((action as unknown) as number[])[0]) {
         case 1: 
           // shift
           // this.shiftCount++;
 
-          stack.push(symbol);
+          stack.push(symbol as number);
           vstack.push(lexer.yytext);
           lstack.push(lexer.yylloc);
-          stack.push(action[1]); // push state
+          stack.push(Array.isArray(action) ? action[1] : Infinity); // push state
           symbol = null;
           if (!preErrorSymbol) { // normal execution/no error
             yyleng = lexer.yyleng;
@@ -257,22 +266,30 @@ export abstract class Parser<LexerType extends Lexer, OutputType> {
         case 2:
           // reduce
           //this.reductionCount++;
-
-          len = this.productions_[action[1]][1];
+          if (typeof action === 'undefined' || !Array.isArray(action) || typeof action[1] !== 'number') {
+            throw new Error('action in unknown state');
+          }
+          len = (this.productions_ as number[][])[(action as number[])[1]][1];
 
           // perform semantic action
-          yyval.$ = vstack[vstack.length - len]; // default to $$ = $1
-          // default location, uses first token for firsts, last for lasts
-          yyval._$ = new ParseLocation(
-            lstack[lstack.length - (len || 1)].first_line,
-            lstack[lstack.length - 1].last_line,
-            lstack[lstack.length - (len || 1)].first_column,
-            lstack[lstack.length - 1].last_column
-          );
-          if (ranges) {
-            yyval._$.range = [lstack[lstack.length - (len || 1)].range[0], lstack[lstack.length - 1].range[1]];
+          yyval.$ = vstack[vstack.length - len] || ''; // default to $$ = $1
+
+          if (!lstack || !Array.isArray(lstack)) {
+            throw new Error('lstack in unknown state');
           }
-          r = this.performAction.apply(yyval, [yytext, yyleng, yylineno, sharedState.yy, action[1], vstack, lstack].concat(args));
+          // default location, uses first token for firsts, last for lasts
+          yyval._$ = ParseLocation.fromStack(lstack as IYYLoc[], len);
+
+          r = this.performAction({
+            yyval,
+            yytext,
+            yyleng,
+            yylineno,
+            yy: sharedState.yy,
+            action: action[1],
+            vstack,
+            lstack
+          });
 
           if (typeof r !== 'undefined') {
             return r;
@@ -285,12 +302,15 @@ export abstract class Parser<LexerType extends Lexer, OutputType> {
             lstack = lstack.slice(0, -1 * len);
           }
 
-          stack.push(this.productions_[action[1]][0]);  // push nonterminal (reduce)
+          stack.push((this.productions_[action[1]] as number[])[0]);  // push nonterminal (reduce)
           vstack.push(yyval.$);
-          lstack.push(yyval._$);
+          lstack.push(yyval._$.toLoc());
           // goto new state = table[STATE][NONTERMINAL]
-          newState = table[stack[stack.length - 2]][stack[stack.length - 1]];
-          stack.push(newState);
+          if (!table) {
+            throw new Error('table undefined');
+          }
+          const newState = table[stack[stack.length - 2]][stack[stack.length - 1]]
+          stack.push(newState[0]);
           break;
 
         case 3:
@@ -304,21 +324,19 @@ export abstract class Parser<LexerType extends Lexer, OutputType> {
   }
 
 
-  popStack(n) {
+  popStack(n: number): void {
     this.stack.length = this.stack.length - 2 * n;
     this.vstack.length = this.vstack.length - n;
     this.lstack.length = this.lstack.length - n;
   }
 
-  setLexer(lexer: LexerType): void {
-    this.lexer = lexer;
+
+  parseError(str: string, hash: ILexHash): void {
+    throw new Error(str + JSON.stringify(hash, null, 2));
   }
 
-
   //TODO: implement
-  /*parseError:
-  null
-,
+  /*
   trace:
   null
 ,

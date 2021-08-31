@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
-import bnfParser from '../ebnf/parser';
-import lexParser from '../lex/parser';
+import { bnfParser } from '../bnf-parser';
+import lexParser from '../lex-parser/parser';
 
 export function toJson(argv) {
   if(argv.length === 1) return;

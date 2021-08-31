@@ -1,8 +1,9 @@
 import { Production } from './production';
 import { NonTerminal } from './non-terminal';
 import { GeneratorResolution } from './generator-resolution';
+import { AbstractParserGenerator, IGrammar } from './abstract-generator';
 
-export abstract class LookAhead {
+export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends AbstractParserGenerator<GrammarType> {
   conflicts: number = 0;
   debugCB: (value: string, seperator?: string) => void;
   productions: Production[];

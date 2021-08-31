@@ -1,11 +1,12 @@
-import { LookAhead } from './lookahead';
+import { LookaheadGenerator } from './lookahead-generator';
 import { Production } from './production';
+import {IGrammar} from "./abstract-generator";
 
 export interface IParseTable {
   [key: number]: number[];
 }
 
-export class LLGenerator extends LookAhead {
+export abstract class LLGenerator<GrammarType extends IGrammar> extends LookaheadGenerator<GrammarType> {
   table: IParseTable;
 
   constructor(g, opt) {

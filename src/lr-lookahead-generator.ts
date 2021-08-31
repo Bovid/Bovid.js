@@ -1,14 +1,15 @@
 import { LRGenerator } from './lr-generator';
+import {IGrammar} from "./abstract-generator";
 
-export class LRLookAheadGenerator extends LRGenerator {
-  constructor(g, opt) {
+export abstract class LRLookAheadGenerator<GrammarType extends IGrammar> extends LRGenerator<GrammarType> {
+  constructor(grammar, opt) {
     super();
 
     this.computeLookAheads();
     this.buildTable();
   }
 
-  go_(symbol: string, handle: string): number {
+  go_(symbol: string, handle: string[]): number {
     return -1;
   }
 }

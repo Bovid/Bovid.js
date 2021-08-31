@@ -1,8 +1,7 @@
+export type GeneratorAssoc = "right" | "left" | "nonassoc" | "assoc";
 export class GeneratorOperator {
   constructor(
     public precedence: number,
-    public assoc: "right" | "left" | "nonassoc"
-  ) {
-
-  }
+    public assoc: GeneratorAssoc,
+  ) {}
 }

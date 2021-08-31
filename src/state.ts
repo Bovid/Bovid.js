@@ -1,5 +1,4 @@
-import { LRGeneratorItemSet } from "./lr-generator-item-set";
-import { GeneratorAction } from "./generator-action";
+import { LRGeneratorItemSet } from './lr-generator-item-set';
 
 export class State {
   constructor(

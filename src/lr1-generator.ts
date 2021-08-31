@@ -1,8 +1,9 @@
 import { LRGenerator } from './lr-generator';
 import { LRGeneratorItemSet } from './lr-generator-item-set';
 import { LR1GeneratorItem } from './lr1-generator-item';
+import { IGrammar } from './abstract-generator';
 
-export class LR1Generator extends LRGenerator {
+export abstract class LR1Generator<GrammarType extends IGrammar> extends LRGenerator<GrammarType> {
   Item: typeof LR1GeneratorItem = LR1GeneratorItem;
 
   constructor(g, opt) {

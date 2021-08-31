@@ -7,9 +7,9 @@ export class NonTerminal {
   follows: string[];
   nullable: boolean;
 
-  constructor(symbol: string) {
+  constructor(symbol: string, productions: Production[] = []) {
     this.symbol = symbol;
-    this.productions = [];
+    this.productions = productions;
     this.first = [];
     this.follows = [];
     this.nullable = false;

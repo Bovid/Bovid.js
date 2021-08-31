@@ -1,14 +1,29 @@
-import Lexer from 'jison-lex';
-import ebnfParser from 'ebnf-parser';
+import { ILexerOptions, Lexer } from './lexer';
+import { transform } from './ebnf-parser/ebnf-transform';
 import { NonTerminal } from './non-terminal';
 import { Production } from './production';
+import { GeneratorAssoc, GeneratorOperator } from './generator-operator';
+import {IDictionary, IParserAction, Parser} from './parser';
+import { LexerGenerator } from './lexer-generator';
 
-export interface IGrammer {
-  parseParams: string[];
-  options: any;
-  actionInclude: () => {} | string;
-  moduleInclude: string;
-  lex: any;
+export interface IPrecedenceSpecific extends String {
+  prec?: string;
+}
+
+export interface IGrammar {
+  parseParams?: string[];
+  options?: any;
+  actionInclude?: () => {} | string;
+  moduleInclude?: string;
+  tokens?: string | string[];
+  lex?: ILexerOptions;
+  bnf: any;
+  ebnf?: any;
+  operator?: string[];
+  operators?: string[][];
+  start?: string;
+  startSymbol?: string;
+  startConditions?: { [name: string]: number };
 }
 
 export interface IOptions {
@@ -44,103 +59,93 @@ export interface ISymbol<T> {
   forEach(iterator: (value: T, index: number) => void): void;
 }
 
-export interface IObjectSymbol<T> {
+export interface IObjectSymbol {
   $accept?: number;
-  [index: number]: T | undefined;
+  [index: string]: any;
 }
 
 export interface ITable<T> {
   [key: string]: T
 }
 
-export default class AbstractGenerator {
+export type ParserPerformAction = () => {}
+
+export abstract class AbstractParserGenerator<OutputType, GrammarType extends IGrammar> {
   debugCB?: (msg: string) => void;
-  operators: object;
-  productions: Production[];
-  productions_: number[] | number[][];
-  conflicts: number;
-  resolutions: number[][];
+  operators: { [key: string]: { precedence: number; }; } = {};
+  productions: Production[] = [];
+  productions_: Array<number | number[]> = [];
+  conflicts: number = 0;
+  resolutions: number[][] = [];
   options: IOptions;
-  parseParams: string[];
+  parseParams: string[] = [];
   yy: IYY;
-  actionGroups: { [action: string]: string[] };
+  actionGroups: { [action: string]: string[] } = {};
   nonTerminals: {
-    $accept?: NonTerminal;
     [terminal: string]: string[] | NonTerminal;
-  };
-  symbolId: number;
-  symbols: ISymbol<string>;
-  symbols_: IObjectSymbol<number>;
-  hasErrorRecovery: boolean;
-  terminals: (number | string)[];
-  terminals_: ITable<number>;
-  actionInclude: string;
+  } = {};
+  symbolId: number = 0;
+  symbols: ISymbol<string> = [];
+  symbols_: IObjectSymbol = {};
+  hasErrorRecovery: boolean = false;
+  terminals: (number | string)[] = [];
+  terminals_: ITable<number> = {};
+  actionInclude: string = '';
   moduleInclude: string;
   DEBUG: boolean;
+  startSymbol: string = '';
+  EOF: string = '$end';
+  Parser: typeof Parser = Parser;
+  LexerGenerator: typeof LexerGenerator = LexerGenerator;
+  parser: Parser<OutputType>;
   lexer: Lexer;
-  startSymbol: string;
-  EOF: string;
-  performAction: string;
+  abstract grammar: GrammarType;
   
-  constructor(grammar: IGrammer | string, opt, debugCB?: (msg: string) => void) {
-    this.debugCB = debugCB || null;
-
-    let _grammer: IGrammer;
-    if (typeof grammar === 'string') {
-      _grammer = ebnfParser.parse(grammar) as IGrammer; //TODO: Convert to typescript
-    } else {
-      _grammer = grammar as IGrammer;
+  constructor(opt: any = null, debugCB?: (msg: string) => void) {
+    if (typeof debugCB === 'function') {
+      this.debugCB = debugCB;
     }
 
-    const options = { ..._grammer.options, ...opt };
-    this.operators = {};
-    this.productions = [];
-    this.productions_ = null;
-    this.conflicts = 0;
-    this.resolutions = [];
+    const { grammar } = this;
+    const options = { ...grammar.options, ...opt };
     this.options = options;
-    this.parseParams = _grammer.parseParams;
+    if (grammar.parseParams) {
+      this.parseParams = grammar.parseParams;
+    }
     this.yy = {}; // accessed as yy free variable in the parser/lexer actions
-    this.actionGroups = null;
-    this.nonTerminals = null;
-    this.symbolId = null;
-    this.symbols = null;
-    this.symbols_ = null;
-    this.hasErrorRecovery = null;
-    this.terminals = null;
-    this.terminals_ = null;
 
     // source included in semantic action execution scope
-    if (_grammer.actionInclude) {
-      if (typeof _grammer.actionInclude === 'function') {
-        this.actionInclude = String(_grammer.actionInclude)
+    if (grammar.actionInclude) {
+      if (typeof grammar.actionInclude === 'function') {
+        this.actionInclude = String(grammar.actionInclude)
           .replace(/^\s*function \(\) \{/, '')
           .replace(/\}\s*$/, '');
       } else {
-        this.actionInclude = _grammer.actionInclude;
+        this.actionInclude = grammar.actionInclude;
       }
     }
-    this.moduleInclude = _grammer.moduleInclude || '';
+    this.moduleInclude = grammar.moduleInclude || '';
 
     this.DEBUG = options.debug || false;
-
-    this.processGrammar(grammar);
-
-    if (_grammer.lex) {
-      this.lexer = new Lexer(_grammer.lex, null, this.terminals_);
-    }
+    //TODO: need this.terminals_ first
+    this.lexer = new this.LexerGenerator(grammar.lex as ILexerOptions, this.terminals_).lexer;
+    this.parser = this.processGrammar();
   }
 
-  processGrammar(grammar) {
-    if (typeof this.debugCB === 'function') this.debugCB('Processing grammar.');
+  processGrammar(): Parser<OutputType> {
+    if (typeof this.debugCB === 'function') {
+      this.debugCB('Processing grammar.');
+    }
 
+    const { grammar } = this;
     let bnf = grammar.bnf,
       tokens = grammar.tokens;
 
     this.nonTerminals = {};
 
+    // TODO: move
     if (!grammar.bnf && grammar.ebnf) {
-      bnf = grammar.bnf = ebnfParser.transform(grammar.ebnf);
+      bnf = grammar.bnf = transform(grammar.ebnf);
     }
 
     if (tokens) {
@@ -154,24 +159,25 @@ export default class AbstractGenerator {
     this.symbols = [];
 
     // calculate precedence of operators
-    this.operators = AbstractGenerator.processOperators(grammar.operators);
+    this.operators = AbstractParserGenerator.processOperators(grammar.operators);
 
     // build productions from cfg
-    this.buildProductions(bnf);
-
     if (typeof this.debugCB === 'function') {
       if (tokens && this.terminals.length !== tokens.length) {
         this.debugCB('Warning: declared tokens differ from tokens found in rules.');
         this.debugCB(this.terminals.join(','));
-        this.debugCB(tokens);
+        this.debugCB(JSON.stringify(tokens));
       }
     }
 
+    const parserDictionary = this.buildParserDictionary(bnf);
     // augment the grammar
     this.augmentGrammar(grammar);
+    const parserPerformAction = this.buildParserPerformAction(bnf);
+    return new this.Parser<OutputType>(parserPerformAction, this.lexer, parserDictionary);
   }
 
-  augmentGrammar(grammar) {
+  augmentGrammar(grammar: GrammarType) {
     if (this.productions.length === 0) {
       throw new Error('Grammar error: must have at least one rule.');
     }
@@ -180,7 +186,6 @@ export default class AbstractGenerator {
     if (!this.nonTerminals[this.startSymbol]) {
       throw new Error('Grammar error: startSymbol must be a non-terminal found in your grammar.');
     }
-    this.EOF = '$end';
 
     // augment the grammar
     const acceptProduction = new Production('$accept', [this.startSymbol, '$end'], 0);
@@ -192,106 +197,120 @@ export default class AbstractGenerator {
     this.symbols_[this.EOF] = 1;
     this.terminals.unshift(this.EOF);
 
-    this.nonTerminals.$accept = new NonTerminal('$accept');
-    this.nonTerminals.$accept.productions.push(acceptProduction);
+    this.nonTerminals.$accept = new NonTerminal('$accept', [acceptProduction]);
 
     // add follow $ to start symbol
     (this.nonTerminals[this.startSymbol] as NonTerminal).follows.push(this.EOF);
 
-    if(typeof this.debugCB === 'function') {
+    const debugCB = this.debugCB;
+    if (typeof debugCB === 'function') {
       this.symbols.forEach((sym, i) => {
-        this.debugCB(sym + '(' + i + ')');
+        debugCB(sym + '(' + i + ')');
       });
     }
   }
 
     // set precedence and associativity of operators
-  static processOperators(ops) {
+  static processOperators(ops?: string[][]): { [key: string]: GeneratorOperator } {
     if (!ops) return {};
-    const operators = {};
+    const operators: { [key: string]: GeneratorOperator } = {};
     for (let i = 0, k, prec; prec = ops[i]; i++) {
       for (k=1;k < prec.length;k++) {
-        operators[prec[k]] = {precedence: i+1, assoc: prec[0]};
+        operators[prec[k]] = new GeneratorOperator(i+1, prec[0] as GeneratorAssoc);
       }
     }
     return operators;
   }
 
-  buildProductions(bnf) {
+  // Was buildProductions
+  buildParserPerformAction(actionGroups: { [action: string]: string[] }): (parserAction: IParserAction<OutputType>) => OutputType | undefined {
     let actions = [
       '/* this == yyval */',
       this.actionInclude || '',
       'var $0 = $$.length - 1;',
       'switch (yystate) {'
     ];
-    const actionGroups = this.actionGroups = {};
-    let prods, symbol;
-    const productions_ = [0];
+
+    this.hasErrorRecovery = false; // has error recovery
+    for (let action in actionGroups) {
+      if (actionGroups.hasOwnProperty(action)) {
+        actions.push(actionGroups[action].join(' '), action, 'break;');
+      }
+    }
+    actions.push('}');
+
+    const parameters = [
+      'yytext',
+      'yyleng',
+      'yylineno',
+      'yy',
+      'yystate' /* action[1] */,
+      '$$' /* vstack */,
+      '_$' /* lstack */
+    ];
+    if (this.parseParams) {
+      this.parseParams.forEach((param: string) => parameters.join(param));
+    }
+
+    const actionsBody = actions.join('\n')
+      .replace(/YYABORT/g, 'return false')
+      .replace(/YYACCEPT/g, 'return true');
+    return new Function(...parameters, actionsBody) as (parserAction: IParserAction<OutputType>) => OutputType | undefined;
+  }
+
+  buildParserDictionary(bnf: { [key: string]: string | string[] }): IDictionary {
+    const nonTerminals: {
+      [terminal: string]: string[] | NonTerminal;
+    } = {};
+    const productions_: Array<number| number[]> = [0];
     this.symbolId = 1;
-    const symbols_: IObjectSymbol<number> = this.symbols_ = {};
+    const symbols_: IObjectSymbol = {};
 
     this.hasErrorRecovery = false; // has error recovery
 
     // add error symbol; will be third symbol, or '2' ($accept, $end, error)
     this.addSymbol('error');
 
-    for (symbol in bnf) {
+    for (const symbol in bnf) {
       if (!bnf.hasOwnProperty(symbol)) continue;
 
       this.addSymbol(symbol);
-      this.nonTerminals[symbol] = new NonTerminal(symbol);
+      nonTerminals[symbol] = new NonTerminal(symbol);
 
-      if (typeof bnf[symbol] === 'string') {
-        prods = bnf[symbol].split(/\s*\|\s*/g);
+      const unparsedProds = bnf[symbol];
+      let prods: string[];
+      if (typeof unparsedProds === 'string') {
+        prods = unparsedProds.split(/\s*\|\s*/g);
       } else {
-        prods = bnf[symbol].slice(0);
+        prods = unparsedProds.slice(0);
       }
 
       for (let i = 0; i < prods.length; i++) {
         this.buildProduction(symbol, prods[i]);
       }
     }
-    for (let action in actionGroups) if (actionGroups.hasOwnProperty(action)) {
-      actions.push(actionGroups[action].join(' '), action, 'break;');
-    }
 
     let sym: number, id: string;
-    this.terminals = [];
-    this.terminals_ = {};
-    for (id in symbols_) if (symbols_.hasOwnProperty(id)) {
+    const terminals = [];
+    const terminals_: { [id: string]: number } = {};
+    for (id in symbols_) {
+      if (!symbols_.hasOwnProperty(id)) continue;
       sym = symbols_[id];
-      if (!this.nonTerminals[sym]) {
-        this.terminals.push(sym);
-        this.terminals_[id] = sym;
+      if (!nonTerminals[sym]) {
+        terminals.push(sym);
+        terminals_[id] = sym;
       }
     }
-    this.symbols_ = symbols_;
-
-    this.productions_ = productions_;
-    actions.push('}');
-
-    let parameters = 'yytext, yyleng, yylineno, yy, yystate /* action[1] */, $$ /* vstack */, _$ /* lstack */';
-    if (this.parseParams) {
-      parameters += ', ' + this.parseParams.join(', ');
-    }
-
-    const actionsBody = actions.join('\n')
-      .replace(/YYABORT/g, 'return false')
-      .replace(/YYACCEPT/g, 'return true');
-    this.performAction = `function anonymous(${ parameters }) {\n${ actionsBody }\n}`;
+    return {
+      symbols_,
+      productions_,
+      terminals_
+    };
   }
 
-  createParser() {
-    throw new Error('Calling abstract method.');
-  }
-
-  generatorDebug() {
-    throw new Error('Calling abstract method.');
-  }
-
-  buildProduction(symbol, handle) {
-    let r: Production, rhs: string[], i;
-    if (handle.constructor === Array) {
+  buildProduction(symbol: string, handle: string | string[] | string[][]) {
+    let r: Production | null = null, rhs: string[], i;
+    if (Array.isArray(handle)) {
       rhs = (typeof handle[0] === 'string') ?
         handle[0].trim().split(' ') :
         handle[0].slice(0);
@@ -306,13 +325,13 @@ export default class AbstractGenerator {
       if (typeof handle[1] === 'string' || handle.length === 3) {
         // semantic action specified
         const label = `case ${this.productions.length + 1}:`;
-        let action = handle[1];
+        let action = handle[1] as string;
 
         // replace named semantic values ($nonterminal)
         if (action.match(/[$@][a-zA-Z][a-zA-Z0-9_]*/)) {
-          const count = {},
-            names = {};
-          for (i=0;i<rhs.length;i++) {
+          const count: { [key: string]: number } = {};
+          const names: { [key: string]: number } = {};
+          for (i = 0; i < rhs.length; i++) {
             // check for aliased names, e.g., id[alias]
             const match = rhs[i].match(/\[[a-zA-Z][a-zA-Z0-9_-]*\]/);
             let rhs_i:string;
@@ -324,7 +343,7 @@ export default class AbstractGenerator {
             }
 
             if (names[rhs_i]) {
-              names[rhs_i + (++count[rhs_i])] = i+1;
+              names[rhs_i + (++count[rhs_i]).toString()] = i+1;
             } else {
               names[rhs_i] = i + 1;
               names[rhs_i + '1'] = i + 1;
@@ -359,22 +378,24 @@ export default class AbstractGenerator {
         }
 
         // done with aliases; strip them.
-        rhs = rhs.map((e,i) => { return e.replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '') });
+        rhs = rhs.map((e, i) => { return e.replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '') });
         r = new Production(symbol, rhs, this.productions.length + 1);
         // precedence specified also
-        if (handle[2] && this.operators[handle[2].prec]) {
-          r.precedence = this.operators[handle[2].prec].precedence;
+        const pSpec = (handle[2] as unknown) as IPrecedenceSpecific | undefined;
+        if (pSpec && pSpec.prec) {
+          r.precedence = this.operators[pSpec.prec].precedence;
         }
       } else {
         // no action -> don't care about aliases; strip them.
-        rhs = rhs.map((e,i) => { return e.replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '') });
+        rhs = rhs.map((e, i) => { return e.replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '') });
         // only precedence specified
         r = new Production(symbol, rhs, this.productions.length + 1);
-        if (this.operators[handle[1].prec]) {
-          r.precedence = this.operators[handle[1].prec].precedence;
+        const pSpec = (handle[1] as unknown) as IPrecedenceSpecific | undefined;
+        if (pSpec && pSpec.prec && this.operators[pSpec.prec]) {
+          r.precedence = this.operators[pSpec.prec].precedence;
         }
       }
-    } else {
+    } else if (typeof handle === 'string') {
       // no action -> don't care about aliases; strip them.
       handle = handle.replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '');
       rhs = handle.trim().split(' ');
@@ -386,9 +407,12 @@ export default class AbstractGenerator {
       }
       r = new Production(symbol, rhs, this.productions.length + 1);
     }
+    if (!r) {
+      throw new Error('Production not set');
+    }
     if (r.precedence === 0) {
       // set precedence
-      for (i=r.handle.length-1; i>=0; i--) {
+      for (i = r.handle.length-1; i >= 0; i--) {
         if (!(r.handle[i] in this.nonTerminals) && r.handle[i] in this.operators) {
           r.precedence = this.operators[r.handle[i]].precedence;
         }
@@ -396,12 +420,27 @@ export default class AbstractGenerator {
     }
 
     this.productions.push(r);
-    this.productions_.push([this.symbols_[r.symbol], r.handle[0] === '' ? 0 : r.handle.length]);
-    this.nonTerminals[symbol].productions.push(r);
+    this.productions_.push(
+      [
+        this.symbols_[r.symbol],
+        r.handle[0] === '' ? 0 : r.handle.length
+      ]
+    );
+    const nonTerminal = this.nonTerminals[symbol] as NonTerminal;
+    nonTerminal.productions.push(r);
+
+    return {
+      nonTerminal,
+      productions: this.productions,
+      productions_: this.productions_,
+    };
   }
 
-  addSymbol(s) {
-    if (s && !this.symbols_[s]) {
+  addSymbol(s: string | number) {
+    if (typeof s === 'number') {
+      s = s.toString();
+    }
+    if (typeof s !== 'undefined' && !this.symbols_[s]) {
       this.symbols_[s] = ++this.symbolId;
       this.symbols.push(s);
     }

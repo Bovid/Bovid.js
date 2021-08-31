@@ -7,7 +7,7 @@ export interface IHash {
   [name: string]: string;
 }
 
-export class LALRGenerator extends LRGenerator {
+export class LALRGenerator<> extends LRGenerator {
   terms_: IHash;
   newg: LALRGrammar;
   inadequateStates: number[];

@@ -1,6 +1,6 @@
 import { LRGeneratorItemSet } from "./lr-generator-item-set";
-import { Production } from "./production";
-import { GeneratorAction } from "./generator-action";
+import { Production } from './production';
+import { GeneratorAction } from './generator-action';
 
 export class GeneratorResolution {
   production: Production;

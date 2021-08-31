@@ -2,7 +2,7 @@ import JSONSelect from 'JSONSelect';
 import esprima from 'esprima';
 import escodegen from 'escodegen';
 
-import { LookAhead } from './lookahead';
+import { LookaheadGenerator } from './lookahead-generator';
 import { LRGeneratorItem } from './lr-generator-item';
 import { LRGeneratorItemSet } from './lr-generator-item-set';
 import { LRGeneratorCollection } from './lr-generator-collection';
@@ -12,6 +12,7 @@ import { GeneratorResolution } from './generator-resolution';
 import { Production } from './production';
 import { GeneratorAction } from './generator-action';
 import { GeneratorOperator } from './generator-operator';
+import { IGrammar } from './abstract-parser-generator';
 
 export interface ILRGeneratorOptions {
   noDefaultResolve?: boolean;
@@ -19,7 +20,7 @@ export interface ILRGeneratorOptions {
   moduleMain?: string;
 }
 
-export abstract class LRGenerator extends LookAhead {
+export abstract class LRGenerator<GrammarType extends IGrammar> extends LookaheadGenerator<GrammarType> {
   options: ILRGeneratorOptions;
   NONASSOC = 0;
   DEBUG = false;
@@ -41,18 +42,19 @@ export abstract class LRGenerator extends LookAhead {
     /*
      * Mixin for common LR parser behavior
      * */
-  buildTable() {
+  buildTable(): void {
     this.states = this.canonicalCollection();
     this.table = this.parseTable(this.states);
     this.defaultActions = this.findDefaults(this.table);
   }
 
   // find states with only one action, a reduction
-  findDefaults(states) {
-    var defaults = {};
+  findDefaults(states: LRGeneratorCollection) {
+    const defaults = {};
     states.forEach((state, k) => {
-      var i = 0;
-      for (var act in state) {
+      let i = 0;
+      let act: string = '';
+      for (act in state) {
         if ({}.hasOwnProperty.call(state, act)) i++;
       }
 

@@ -1,27 +1,71 @@
+import { IYY } from './abstract-parser-generator';
+
 const EOF = '';
 
-export interface ILexerOptions {
-  ranges: boolean;
+export type LexerStateRule = [string[], string, string];
+export type LexerRule = [string, string];
+export type LexerRules = any[][] | Array<(LexerStateRule | LexerRule)[]>;
+export interface ILexerMacros {
+  [name: string]: string;
 }
 
-export abstract class Lexer {
-  done: boolean;
-  _input: string;
-  _more: boolean;
-  yytext: string;
-  rules: string[];
-  match: string;
-  yylineno: number;
-  matches: string;
-  yyleng: number;
-  matched: string;
-  _less: boolean;
-  yylloc: IYYLoc;
+export interface ILexerOptions {
+  ranges?: boolean;
+  rules: LexerRules;
+  macros: ILexerMacros;
+  actionInclude?: () => any | string;
+}
+
+export interface ILexer {
+  lex: () => string | number;
+  setInput: (input: string, yy: IYY) => void;
   options: ILexerOptions;
+  match: string | null;
+  yylloc: IYYLoc | null;
+  yylineno: number;
+  yyleng: number;
+  yytext: string | null;
+  showPosition: () => string;
+}
+
+export type LexerPerformAction = (ruleIndex: number) => string | undefined;
+
+export class Lexer implements ILexer {
+  done: boolean = false;
+  _input: string | null = null;
+  _more: boolean = false;
+  yytext: string | null = null;
+  rules: LexerRules = [];
+  match: string = '';
+  yylineno: number = -1;
+  matches: RegExpMatchArray | null = null;
+  yyleng: number = -1;
+  matched: string = '';
+  _less: boolean = false;
+  _yylloc: IYYLoc | null = null;
+  options: ILexerOptions;
+  performAction: (ruleIndex: number) => string | undefined;
+
+  get yylloc(): IYYLoc {
+    if (!this._yylloc) {
+      this._yylloc = {
+        firstColumn: -1,
+        firstLine: -1,
+        lastColumn: -1,
+        lastLine: -1,
+      };
+    }
+    return this._yylloc;
+  }
+  constructor(performAction: LexerPerformAction, options: ILexerOptions) {
+    this.options = options;
+    // this.performAction = new Function('yy', 'yy_', '$avoiding_name_collisions', 'YY_START'); //TODO finish
+    this.performAction = performAction;
+  }
 
   // return next match that has a token
   lex(): string {
-    var r = this.next();
+    const r = this.next();
     if (typeof r !== 'undefined') {
         return r;
     } else {
@@ -36,7 +80,7 @@ export abstract class Lexer {
     }
     if (!this._input) this.done = true;
 
-    var token,
+    let token,
         match,
         lines;
     if (!this._more) {
@@ -44,6 +88,7 @@ export abstract class Lexer {
         this.match = '';
     }
     for (let i = 0; i < this.rules.length; i++) {
+      if (!this._input) return EOF;
         match = this._input.match(this.rules[i]);
         if (match) {
             lines = match[0].match(/\n/g);
@@ -51,13 +96,17 @@ export abstract class Lexer {
             this.yytext += match[0];
             this.match += match[0];
             this.matches = match;
-            this.yyleng = this.yytext.length;
+            this.yyleng = this.yytext?.length || 0;
             this._more = false;
             this._input = this._input.slice(match[0].length);
             this.matched += match[0];
             token = this.performAction(i);
-            if (token) return token;
-            else return;
+            if (token) {
+              return token;
+            }
+            else {
+              return EOF;
+            }
         }
     }
     if (this._input === EOF) {
@@ -66,9 +115,8 @@ export abstract class Lexer {
         this.parseError('Lexical error on line '+(this.yylineno+1)+'. Unrecognized text.\n'+this.showPosition(), 
                 {text: "", token: null, line: this.yylineno});
     }
+    return EOF;
   }
-
-  abstract performAction(ruleIndex: number): number | undefined;
 
   parseError(str: string, hash: ILexHash) {
     throw new Error(str);
@@ -82,15 +130,16 @@ export abstract class Lexer {
 
   // displays upcoming input, i.e. for error messages
   pastInput(): string {
-    const past = this.matched.substr(0, this.matched.length - this.match.length);
+    const { matched, match } = this;
+    const past = matched.substr(0, matched.length - (match.length ?? 0));
     return (past.length > 20 ? '...' : '') + past.substr(-20).replace(/\n/g, "");
   }
 
   // displays upcoming input, i.e. for error messages
   upcomingInput(): string {
-    var next = this.match;
+    let next = this.match || '';
     if (next.length < 20) {
-        next += this._input.substr(0, 20-next.length);
+        next += this._input?.substr(0, 20-next.length) || '';
     }
     return (next.substr(0,20)+(next.length > 20 ? '...':'')).replace(/\n/g, "");
   }
@@ -105,14 +154,18 @@ export abstract class Lexer {
 }
 
 export interface ILexHash {
-  text: string;
-  token: null;
+  text: string | null;
+  token: number | null;
   line: number;
+  loc: IYYLoc | null;
+  expected: string[];
+  recoverable: boolean;
 }
 
 export interface IYYLoc {
-  first_line: number;
-  first_column: number;
-  last_line: number;
-  last_column: number;
+  firstLine: number;
+  firstColumn: number;
+  lastLine: number;
+  lastColumn: number;
+  range?: [number, number];
 }
