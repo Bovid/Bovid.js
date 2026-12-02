@@ -2,20 +2,20 @@ import { LRGenerator } from './lr-generator';
 import { LALRGrammar } from './lalr-grammar';
 import { Production } from './production';
 import { NonTerminal } from './non-terminal';
+import { IGrammar } from './abstract-parser-generator';
 
 export interface IHash {
   [name: string]: string;
 }
 
-export class LALRGenerator<> extends LRGenerator {
+export abstract class LALRGenerator<GrammarType extends IGrammar> extends LRGenerator<GrammarType> {
   terms_: IHash;
   newg: LALRGrammar;
   inadequateStates: number[];
   onDemandLookAhead: boolean;
-  terminals: IHash;
   
   constructor(grammar, options) {
-    super();
+    super(grammar, options);
     options = options || {};
     this.states = this.canonicalCollection();
     this.terms_ = {};
@@ -41,7 +41,8 @@ export class LALRGenerator<> extends LRGenerator {
   go(p, w) {
     let q = parseInt(p, 10);
     for (let i = 0; i < w.length; i++) {
-      q = this.states[q].edges[w[i]] || q;
+      const next = this.states.get(q).edges[w[i]] as any as number;
+      if (next !== undefined) q = next;
     }
     return q;
   }
@@ -54,7 +55,8 @@ export class LALRGenerator<> extends LRGenerator {
       t = w[i] ? `${q}:${w[i]}` : '';
       if (t) this.newg.nterms_[t] = q;
       path.push(t);
-      q = this.states[q].edges[w[i]] || q;
+      const next = this.states.get(q).edges[w[i]] as any as number;
+      if (next !== undefined) q = next;
       this.terms_[t] = w[i];
     }
     return { path: path, endState: q };
@@ -84,7 +86,7 @@ export class LALRGenerator<> extends LRGenerator {
 
           // store the transition that get's 'backed up to' after reduction on path
           const handle = item.production.handle.join(' ');
-          const goes = this.states[pathInfo.endState].goes;
+          const goes = this.states.get(pathInfo.endState).goes;
           if (!goes[handle]) {
             goes[handle] = [];
           }
@@ -108,7 +110,7 @@ export class LALRGenerator<> extends LRGenerator {
       states = !!this.onDemandLookAhead ? this.inadequateStates : this.states;
 
     states.forEach((i) => {
-      const state = typeof i === 'number' ? this.states[i] : i;
+      const state = typeof i === 'number' ? this.states.get(i) : i;
       if (state.reductions.length)
         state.reductions.forEach((item) => {
           const follows = {};

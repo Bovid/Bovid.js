@@ -1,6 +1,6 @@
 import { LookaheadGenerator } from './lookahead-generator';
 import { NonTerminal } from './non-terminal';
-import {IGrammar} from "./abstract-generator";
+import {IGrammar} from './abstract-parser-generator';
 
 export abstract class LALRGrammar<GrammarType extends IGrammar> extends LookaheadGenerator<GrammarType> {
   originalGrammar: GrammarType;

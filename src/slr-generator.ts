@@ -1,12 +1,14 @@
-import { LRLookAheadGenerator } from './lr-lookahead-generator';
-import { IGrammar } from './abstract-generator';
+import { LRGenerator } from './lr-generator';
+import { IGrammar } from './abstract-parser-generator';
 
-export abstract class SLRGenerator<GrammarType extends IGrammar> extends LRLookAheadGenerator<GrammarType> {
+export class SLRGenerator<GrammarType extends IGrammar> extends LRGenerator<GrammarType> {
+  constructor(grammar: GrammarType, options?: any) {
+    super(grammar, options);
+    this.computeLookAheads();
+    this.buildTable();
+  }
   lookAheads(state, item) {
     return this.nonTerminals[item.production.symbol].follows;
   }
 
-  go_(symbol: string, handle: string[]): number {
-    return -1;
-  }
 }

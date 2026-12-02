@@ -1,5 +1,4 @@
 import { ILexerOptions, Lexer } from './lexer';
-import { transform } from './ebnf-parser/ebnf-transform';
 import { NonTerminal } from './non-terminal';
 import { Production } from './production';
 import { GeneratorAssoc, GeneratorOperator } from './generator-operator';
@@ -24,6 +23,7 @@ export interface IGrammar {
   start?: string;
   startSymbol?: string;
   startConditions?: { [name: string]: number };
+  go(r: string, B: string[]): number
 }
 
 export interface IOptions {
@@ -81,15 +81,13 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
   parseParams: string[] = [];
   yy: IYY;
   actionGroups: { [action: string]: string[] } = {};
-  nonTerminals: {
-    [terminal: string]: string[] | NonTerminal;
-  } = {};
+  nonTerminals: { [terminal: string]: NonTerminal } = {};
   symbolId: number = 0;
   symbols: ISymbol<string> = [];
   symbols_: IObjectSymbol = {};
   hasErrorRecovery: boolean = false;
-  terminals: (number | string)[] = [];
-  terminals_: ITable<number> = {};
+  terminals: string[] = [];
+  terminals_: ITable<any> = {};
   actionInclude: string = '';
   moduleInclude: string;
   DEBUG: boolean;
@@ -98,15 +96,15 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
   Parser: typeof Parser = Parser;
   LexerGenerator: typeof LexerGenerator = LexerGenerator;
   parser: Parser<OutputType>;
-  lexer: Lexer;
-  abstract grammar: GrammarType;
+  lexer!: Lexer;
+  grammar: GrammarType;
   
-  constructor(opt: any = null, debugCB?: (msg: string) => void) {
+  constructor(grammar: GrammarType, opt: any = null, debugCB?: (msg: string) => void) {
     if (typeof debugCB === 'function') {
       this.debugCB = debugCB;
     }
 
-    const { grammar } = this;
+    this.grammar = grammar;
     const options = { ...grammar.options, ...opt };
     this.options = options;
     if (grammar.parseParams) {
@@ -127,8 +125,6 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
     this.moduleInclude = grammar.moduleInclude || '';
 
     this.DEBUG = options.debug || false;
-    //TODO: need this.terminals_ first
-    this.lexer = new this.LexerGenerator(grammar.lex as ILexerOptions, this.terminals_).lexer;
     this.parser = this.processGrammar();
   }
 
@@ -142,9 +138,16 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       tokens = grammar.tokens;
 
     this.nonTerminals = {};
+    this.productions = [];
+    this.productions_ = [0];
+    this.symbols_ = {};
+    this.terminals = [];
+    this.terminals_ = {};
+    this.actionGroups = {};
 
     // TODO: move
     if (!grammar.bnf && grammar.ebnf) {
+      const { transform } = require('./ebnf-parser/ebnf-transform');
       bnf = grammar.bnf = transform(grammar.ebnf);
     }
 
@@ -173,7 +176,8 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
     const parserDictionary = this.buildParserDictionary(bnf);
     // augment the grammar
     this.augmentGrammar(grammar);
-    const parserPerformAction = this.buildParserPerformAction(bnf);
+    this.lexer = new this.LexerGenerator(grammar.lex || { rules: [], macros: {} }, this.terminals_).lexer;
+    const parserPerformAction = this.buildParserPerformAction(this.actionGroups);
     return new this.Parser<OutputType>(parserPerformAction, this.lexer, parserDictionary);
   }
 
@@ -196,6 +200,7 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
     this.symbols_.$accept = 0;
     this.symbols_[this.EOF] = 1;
     this.terminals.unshift(this.EOF);
+    this.terminals_[1] = this.EOF;
 
     this.nonTerminals.$accept = new NonTerminal('$accept', [acceptProduction]);
 
@@ -231,7 +236,6 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       'switch (yystate) {'
     ];
 
-    this.hasErrorRecovery = false; // has error recovery
     for (let action in actionGroups) {
       if (actionGroups.hasOwnProperty(action)) {
         actions.push(actionGroups[action].join(' '), action, 'break;');
@@ -249,22 +253,18 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       '_$' /* lstack */
     ];
     if (this.parseParams) {
-      this.parseParams.forEach((param: string) => parameters.join(param));
+      this.parseParams.forEach((param: string) => parameters.push(param));
     }
 
     const actionsBody = actions.join('\n')
       .replace(/YYABORT/g, 'return false')
       .replace(/YYACCEPT/g, 'return true');
-    return new Function(...parameters, actionsBody) as (parserAction: IParserAction<OutputType>) => OutputType | undefined;
+    const performAction = new Function(...parameters, actionsBody);
+    return (action: IParserAction<OutputType>) => performAction.call(action.yyval, action.yytext, action.yyleng, action.yylineno, action.yy, action.action, action.vstack, action.lstack);
   }
 
   buildParserDictionary(bnf: { [key: string]: string | string[] }): IDictionary {
-    const nonTerminals: {
-      [terminal: string]: string[] | NonTerminal;
-    } = {};
-    const productions_: Array<number| number[]> = [0];
     this.symbolId = 1;
-    const symbols_: IObjectSymbol = {};
 
     this.hasErrorRecovery = false; // has error recovery
 
@@ -275,7 +275,11 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       if (!bnf.hasOwnProperty(symbol)) continue;
 
       this.addSymbol(symbol);
-      nonTerminals[symbol] = new NonTerminal(symbol);
+      this.nonTerminals[symbol] = new NonTerminal(symbol);
+    }
+
+    for (const symbol in bnf) {
+      if (!bnf.hasOwnProperty(symbol)) continue;
 
       const unparsedProds = bnf[symbol];
       let prods: string[];
@@ -290,21 +294,17 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       }
     }
 
-    let sym: number, id: string;
-    const terminals = [];
-    const terminals_: { [id: string]: number } = {};
-    for (id in symbols_) {
-      if (!symbols_.hasOwnProperty(id)) continue;
-      sym = symbols_[id];
-      if (!nonTerminals[sym]) {
-        terminals.push(sym);
-        terminals_[id] = sym;
+    for (const symbol in this.symbols_) {
+      if (!this.symbols_.hasOwnProperty(symbol)) continue;
+      if (!this.nonTerminals[symbol]) {
+        this.terminals.push(symbol);
+        this.terminals_[this.symbols_[symbol]] = symbol;
       }
     }
     return {
-      symbols_,
-      productions_,
-      terminals_
+      symbols_: this.symbols_,
+      productions_: this.productions_,
+      terminals_: this.terminals_
     };
   }
 
@@ -312,13 +312,14 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
     let r: Production | null = null, rhs: string[], i;
     if (Array.isArray(handle)) {
       rhs = (typeof handle[0] === 'string') ?
-        handle[0].trim().split(' ') :
+        (handle[0].trim() ? handle[0].trim().split(/\s+/) : []) :
         handle[0].slice(0);
 
       for (i=0; i<rhs.length; i++) {
         if (rhs[i] === 'error') this.hasErrorRecovery = true;
-        if (!this.symbols_[rhs[i]]) {
-          this.addSymbol(rhs[i]);
+        const name = rhs[i].replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '');
+        if (!this.symbols_[name]) {
+          this.addSymbol(name);
         }
       }
 
@@ -398,7 +399,7 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
     } else if (typeof handle === 'string') {
       // no action -> don't care about aliases; strip them.
       handle = handle.replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '');
-      rhs = handle.trim().split(' ');
+      rhs = handle.trim() ? handle.trim().split(/\s+/) : [];
       for (i=0; i<rhs.length; i++) {
         if (rhs[i] === 'error') this.hasErrorRecovery = true;
         if (!this.symbols_[rhs[i]]) {
@@ -415,6 +416,7 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       for (i = r.handle.length-1; i >= 0; i--) {
         if (!(r.handle[i] in this.nonTerminals) && r.handle[i] in this.operators) {
           r.precedence = this.operators[r.handle[i]].precedence;
+          break;
         }
       }
     }

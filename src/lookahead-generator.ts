@@ -1,22 +1,9 @@
-import { Production } from './production';
-import { NonTerminal } from './non-terminal';
-import { GeneratorResolution } from './generator-resolution';
-import { AbstractParserGenerator, IGrammar } from './abstract-generator';
+import { AbstractParserGenerator, IGrammar } from './abstract-parser-generator';
 
-export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends AbstractParserGenerator<GrammarType> {
-  conflicts: number = 0;
-  debugCB: (value: string, seperator?: string) => void;
-  productions: Production[];
-  nonTerminals: NonTerminal[];
-  nterms_: { [id: string]: number };
-  union: (set: number[], follows: number[]) => void;
-  firsts: number[];
-  resolutions: GeneratorResolution[];
-
-  abstract go_(symbol: string, handle: string[]): number;
+export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends AbstractParserGenerator<any, GrammarType> {
+  nterms_: { [id: string]: number } = {};
   
   computeLookAheads() {
-    this.computeLookAheads = () => {};
     this.nullableSets();
     this.firstSets();
     this.followSets();
@@ -27,113 +14,55 @@ export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends A
     if (typeof this.debugCB === 'function') this.debugCB('Computing Follow sets.');
 
     let cont = true;
-
-    // loop until no further changes have been made
-    while(cont) {
+    while (cont) {
       cont = false;
-
-      this.productions.forEach((production, k) => {
-        //this.trace(production.symbol,nonTerminals[production.symbol].follows);
-        // q is used in Simple LALR algorithm determine follows in context
-        let q;
-        const ctx = !!this.go_;
-
-        let set = [],
-          oldcount;
-        for (let i = 0, t; t = production.handle[i]; ++i) {
-          if (!this.nonTerminals[t]) continue;
-
-          // for Simple LALR algorithm, this.go_ checks if
-          if (ctx) {
-            q = this.go_(production.symbol, production.handle.slice(0, i));
+      this.productions.forEach(production => {
+        production.handle.forEach((symbol, i) => {
+          const target = this.nonTerminals[symbol];
+          if (!target) return;
+          const suffix = production.handle.slice(i + 1);
+          const set = this.first(suffix);
+          const go = (this as any).go_ as ((symbol: string, handle: string[]) => number) | undefined;
+          const contextMatches = !go || go.call(this, production.symbol, production.handle.slice(0, i)) === Number(this.nterms_[symbol]);
+          if (this.nullable(suffix) && contextMatches) {
+            this.union(set, this.nonTerminals[production.symbol].follows);
           }
-          const bool = !ctx || q === parseInt(this.nterms_[t].toString(), 10);
-
-          if (i === production.handle.length+1 && bool) {
-            set = this.nonTerminals[production.symbol].follows;
-          } else {
-            const part = production.handle.slice(i+1);
-            set = this.first(part);
-            if (this.nullable(part) && bool) {
-              set.push.apply(set, this.nonTerminals[production.symbol].follows);
-            }
-          }
-          oldcount = this.nonTerminals[t].follows.length;
-          this.union(this.nonTerminals[t].follows, set);
-          if (oldcount !== this.nonTerminals[t].follows.length) {
-            cont = true;
-          }
-        }
+          const oldcount = target.follows.length;
+          this.union(target.follows, set);
+          if (target.follows.length !== oldcount) cont = true;
+        });
       });
-    }
-
-    if (typeof this.debugCB === 'function') {
-      let nt;
-      for (let i in this.nonTerminals) if (this.nonTerminals.hasOwnProperty(i)) {
-        nt = this.nonTerminals[i];
-        this.debugCB(nt, '\n');
-      }
     }
   }
 
   // return the FIRST set of a symbol or series of symbols
-  first(symbol): number[] {
-    // epsilon
-    if (symbol === '') {
-      return [];
-      // RHS
-    } else if (symbol instanceof Array) {
-      const firsts = [];
-      for (let i = 0, t; t = symbol[i]; ++i) {
-        if (!this.nonTerminals[t]) {
-          if (firsts.indexOf(t) === -1)
-            firsts.push(t);
-        } else {
-          firsts.concat(this.nonTerminals[t].first);
-        }
-        if (!this.nullable(t))
-          break;
+  first(symbol: string | string[]): string[] {
+    if (symbol === '') return [];
+    if (Array.isArray(symbol)) {
+      const firsts: string[] = [];
+      for (const token of symbol) {
+        this.union(firsts, this.first(token));
+        if (!this.nullable(token)) break;
       }
       return firsts;
-      // terminal
-    } else if (!this.nonTerminals[symbol]) {
-      return [symbol];
-      // nonterminal
-    } else {
-      return this.nonTerminals[symbol].first;
     }
+    return this.nonTerminals[symbol] ? (this.nonTerminals[symbol].first as unknown as string[]).slice() : [symbol];
   }
 
   // fixed-point calculation of FIRST sets
   firstSets() {
     if (typeof this.debugCB === 'function') this.debugCB('Computing First sets.');
-    const { nonTerminals } = this;
-    let cont = true,
-        symbol,
-        firsts;
-
-    // loop until no further changes have been made
-    while(cont) {
+    let cont = true;
+    while (cont) {
       cont = false;
-
-      this.productions.forEach((production, k) => {
+      this.productions.forEach(production => {
         const firsts = this.first(production.handle);
-        if (firsts.length !== production.first.length) {
-          production.first = firsts;
-          cont = true;
-        }
+        production.first = firsts as unknown as number[];
+        const target = this.nonTerminals[production.symbol].first as unknown as string[];
+        const oldcount = target.length;
+        this.union(target, firsts);
+        if (target.length !== oldcount) cont = true;
       });
-
-      for (symbol in nonTerminals) if (nonTerminals.hasOwnProperty(symbol)) {
-        firsts = [];
-        nonTerminals[symbol].productions.forEach((production) => {
-          this.union(firsts, production.first);
-        });
-        if (firsts.length !== this.nonTerminals[symbol].first.length) {
-          this.nonTerminals[symbol].first = firsts;
-          cont = true;
-        }
-      }
     }
   }
 
@@ -142,8 +71,7 @@ export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends A
     if (this.debugCB) this.debugCB('Computing Nullable sets.');
 
     const nonTerminals = this.nonTerminals;
-    let firsts = this.firsts = [],
-        cont = true;
+    let cont = true;
 
     // loop until no further changes have been made
     while(cont) {
@@ -176,7 +104,7 @@ export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends A
   }
 
   // check if a token or series of tokens is nullable
-  nullable(symbol) {
+  nullable(symbol: string | string[]): boolean {
     // epsilon
     if (symbol === '') {
       return true;
@@ -196,18 +124,13 @@ export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends A
     }
   }
 
-  merge(leftArray, rightArray) {
-    var i,
-        max,
-        lookup = {};
-
-    for (i = 0, max = leftArray.length; i < max; i++) {
-      lookup[leftArray[i]] = true;
+  union<T>(leftArray: T[], rightArray: T[]): void {
+    for (const value of rightArray) {
+      if (leftArray.indexOf(value) === -1) leftArray.push(value);
     }
+  }
 
-    for (i = 0, max = rightArray.length; i < max; i++) {
-      if (lookup[rightArray[i]]) continue;
-      leftArray.push(rightArray[i]);
-    }
+  merge<T>(leftArray: T[], rightArray: T[]): void {
+    this.union(leftArray, rightArray);
   }
 }

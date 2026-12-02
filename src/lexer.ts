@@ -4,7 +4,7 @@ const EOF = '';
 
 export type LexerStateRule = [string[], string, string];
 export type LexerRule = [string, string];
-export type LexerRules = any[][] | Array<(LexerStateRule | LexerRule)[]>;
+export type LexerRules = /*any[][] | */Array<(LexerStateRule | LexerRule)[]>;
 export interface ILexerMacros {
   [name: string]: string;
 }
@@ -28,7 +28,7 @@ export interface ILexer {
   showPosition: () => string;
 }
 
-export type LexerPerformAction = (ruleIndex: number) => string | undefined;
+export type LexerPerformAction = (ruleIndex: number) => string | number | undefined;
 
 export class Lexer implements ILexer {
   done: boolean = false;
@@ -44,7 +44,8 @@ export class Lexer implements ILexer {
   _less: boolean = false;
   _yylloc: IYYLoc | null = null;
   options: ILexerOptions;
-  performAction: (ruleIndex: number) => string | undefined;
+  performAction: LexerPerformAction;
+  yy: IYY = {};
 
   get yylloc(): IYYLoc {
     if (!this._yylloc) {
@@ -65,8 +66,8 @@ export class Lexer implements ILexer {
   }
 
   // return next match that has a token
-  lex(): string {
-    let r: string | undefined;
+  lex(): string | number {
+    let r: string | number | undefined;
     do {
       r = this.next();
     } while (typeof r === 'undefined');
@@ -74,7 +75,7 @@ export class Lexer implements ILexer {
   }
 
   // return next match in input
-  next(): string | undefined {
+  next(): string | number | undefined {
     if (this.done) {
         return EOF;
     }
@@ -104,11 +105,24 @@ export class Lexer implements ILexer {
           this.match += match[0];
           this.matches = match;
           this.yyleng = this.yytext?.length || 0;
+          const previous = this.yylloc;
+          const lastNewline = match[0].lastIndexOf('\n');
+          this._yylloc = {
+            firstLine: previous.lastLine,
+            firstColumn: previous.lastColumn,
+            lastLine: previous.lastLine + (lines ? lines.length : 0),
+            lastColumn: lastNewline < 0 ? previous.lastColumn + match[0].length : match[0].length - lastNewline - 1,
+          };
+          if (this.options.ranges) {
+            this._yylloc.range = [this.matched.length, this.matched.length + match[0].length];
+          }
           this._more = false;
           this._input = this._input.slice(match[0].length);
           this.matched += match[0];
-          token = this.performAction(i);
-          if (token) {
+          token = this.performAction.length >= 2
+            ? (this.performAction as any).call(this, this.yy, this, i, 'INITIAL')
+            : this.performAction(i);
+          if (token !== undefined && token !== null && token !== '') {
             return token;
           }
           else {
@@ -154,9 +168,13 @@ export class Lexer implements ILexer {
   // resets the lexer, sets new input 
   setInput(input: string, yy: any): void {
     this._input = input;
+    this.yy = yy || {};
     this._more = this._less = this.done = false;
     this.yylineno = this.yyleng = 0;
     this.yytext = this.matched = this.match = '';
+    this.matches = null;
+    this._yylloc = { firstLine: 1, lastLine: 1, firstColumn: 0, lastColumn: 0 };
+    if (this.options.ranges) this._yylloc.range = [0, 0];
   }
 }
 

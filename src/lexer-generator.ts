@@ -1,109 +1,110 @@
-import {
-  ILexerOptions,
-  Lexer,
-  ILexerMacros,
-  LexerPerformAction,
-  LexerRules,
-} from './lexer';
-
+import { ILexerMacros, ILexerOptions, Lexer, LexerPerformAction } from './lexer';
 import { ITerminals } from './parser';
+
+export type JsonLexerRule = [string, string] | [string[], string, string];
+
+export interface JsonLexerOptions {
+  rules: JsonLexerRule[];
+  macros?: ILexerMacros;
+  ranges?: boolean;
+  actionInclude?: string;
+}
+
+function replaceMacros(pattern: string, resolve: (name: string) => string | undefined): string {
+  let result = '';
+  let inClass = false;
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i];
+    if (char === '\\' && i + 1 < pattern.length) {
+      result += char + pattern[++i];
+    } else if (char === '[' && !inClass) {
+      inClass = true;
+      result += char;
+    } else if (char === ']' && inClass) {
+      inClass = false;
+      result += char;
+    } else if (char === '{' && !inClass) {
+      const match = /^\{([a-zA-Z_][a-zA-Z0-9_]*)\}/.exec(pattern.slice(i));
+      const value = match && resolve(match[1]);
+      if (match && value !== undefined) {
+        result += `(?:${value})`;
+        i += match[0].length - 1;
+      } else {
+        result += char;
+      }
+    } else {
+      result += char;
+    }
+  }
+  return result;
+}
 
 export class LexerGenerator {
   Lexer: typeof Lexer = Lexer;
   lexer: Lexer;
-  options: ILexerOptions;
-  rules: LexerRules;
+  options: JsonLexerOptions;
+  rules: RegExp[];
+  private yy: object = {};
 
-  constructor(options: ILexerOptions, tokens: ITerminals) {
-    this.options = options;
-    this.rules = this.buildRules(this.options.rules, this.options.macros);
-    this.lexer = new this.Lexer(this.buildPerformAction(tokens), {...options, rules: this.rules });
+  constructor(options: JsonLexerOptions | ILexerOptions, tokens: ITerminals = {}) {
+    // ILexerOptions currently describes runtime rules differently from JSON rules.
+    this.options = options as unknown as JsonLexerOptions;
+    this.rules = this.buildRules(this.options.rules, this.options.macros || {});
+    const runtimeOptions = { ...options, macros: options.macros || {}, rules: this.rules } as unknown as ILexerOptions;
+    this.lexer = new this.Lexer(this.buildPerformAction(tokens), runtimeOptions);
+    const setInput = this.lexer.setInput.bind(this.lexer);
+    this.lexer.setInput = (input, yy) => {
+      this.yy = yy;
+      setInput(input, yy);
+    };
   }
 
   buildPerformAction(tokens: ITerminals): LexerPerformAction {
-    const { actionInclude, rules, macros } = this.options || {};
-    const toks: { [token: string]: string } = {};
-
-    for (const tok in tokens) {
-      if (!tokens.hasOwnProperty(tok)) continue;
-      toks[tokens[tok]] = tok;
-    }
-
-    let body = [actionInclude || '', this.preparePerformActionBody(rules, macros, tokens && toks).join('\n')].join('\n');
-    'yytext yyleng yylineno'.split(' ').forEach(function (yy) {
-      body = body.replace(new RegExp(`(${yy})`, 'g'), 'yy_.$1');
+    const actions = this.options.rules.map((rule, i) => {
+      if (rule.length !== 2 || typeof rule[0] !== 'string' || typeof rule[1] !== 'string') {
+        throw new Error(`Unsupported lexer state or invalid rule at index ${i}.`);
+      }
+      return `case ${i}: {\n${rule[1]}\n}\nbreak;`;
     });
-
-    return Function('yy', 'yy_', body) as LexerPerformAction;
+    // Actions are executable JavaScript supplied by the grammar, not sandboxed code.
+    const perform = new Function('yy', 'yy_', 'ruleIndex',
+      `with (yy_) {\n${this.options.actionInclude || ''}\nswitch (ruleIndex) {\n${actions.join('\n')}\n}\n}`) as
+      (this: Lexer, yy: object, lexer: Lexer, ruleIndex: number) => string | number | undefined;
+    return (ruleIndex: number) => {
+      const token = perform.call(this.lexer, this.yy, this.lexer, ruleIndex);
+      const result = typeof token === 'string' && Object.prototype.hasOwnProperty.call(tokens, token)
+        ? tokens[token] : token;
+      // LexerPerformAction currently excludes numeric parser tokens, although the runtime passes them through.
+      return result as string | undefined;
+    };
   }
 
-  buildRules(rules: LexerRules, macros: ILexerMacros): LexerRules {
-    const newRules: LexerRules = [];
-
-    if (macros) {
-      macros = this.prepareMacros(macros);
-    }
-
-    for (let i = 0; i < rules.length; i++) {
-      let m = rules[i][0];
-      for (const k in macros) {
-        if (macros.hasOwnProperty(k) && typeof m === 'string') {
-          m = m.split(`{${k}}`).join(macros[k]);
-        }
+  buildRules(rules: JsonLexerRule[], macros: ILexerMacros = {}): RegExp[] {
+    const expanded = this.prepareMacros(macros);
+    return rules.map((rule, i) => {
+      if (rule.length !== 2 || typeof rule[0] !== 'string' || typeof rule[1] !== 'string') {
+        throw new Error(`Unsupported lexer state or invalid rule at index ${i}.`);
       }
-      if (typeof m === 'string') {
-        m = new RegExp("^"+m);
-      }
-      newRules.push(m);
-      if (typeof rules[i][1] === 'function') {
-        rules[i][1] = String(rules[i][1]).replace(/^\s*function \(\) \{/, '').replace(/\}\s*$/, '');
-      }
-    }
-
-    return newRules;
+      const pattern = replaceMacros(rule[0], name =>
+        Object.prototype.hasOwnProperty.call(expanded, name) ? expanded[name] : undefined);
+      return new RegExp(`^(?:${pattern})`);
+    });
   }
 
-  // expand macros and convert matchers to RegExp's
-  preparePerformActionBody(rules: LexerRules, macros: ILexerMacros, tokens: { [token: string]: string }): string[] {
-    const actions = ['switch(arguments[2]) {'];
-
-    for (let i = 0; i < rules.length; i++) {
-      let action = rules[i][1];
-      if (tokens && action.match(/return '[^']+'/)) {
-        action = action.replace(/return '([^']+)'/, (str: string, pl: string) => {
-          return `return ${(tokens[pl] ? tokens[pl] : `'${pl}'`)}`;
-        });
-      }
-      actions.push(`case ${i}:${action}\n;break;`);
-    }
-    actions.push('}');
-
-    return actions;
-  }
-
-  // expand macros within macros
   prepareMacros(macros: ILexerMacros): ILexerMacros {
-    let cont = true;
-    let m: string;
-    let i: string;
-    let k: string;
-    let mnew: string;
-    while (cont) {
-      cont = false;
-      for (i in macros) {
-        if (!macros.hasOwnProperty(i)) continue;
-        m = macros[i];
-        for (k in macros) {
-          if (!macros.hasOwnProperty(k)) continue;
-          if (i === k) continue;
-          mnew = m.split(`{${k}}`).join(macros[k]);
-          if (mnew !== m) {
-            cont = true;
-            macros[i] = mnew;
-          }
-        }
-      }
-    }
-    return macros;
+    const expanded: ILexerMacros = Object.create(null);
+    const visiting = new Set<string>();
+    const expand = (name: string): string => {
+      if (Object.prototype.hasOwnProperty.call(expanded, name)) return expanded[name];
+      if (visiting.has(name)) throw new Error(`Recursive lexer macro: ${name}`);
+      visiting.add(name);
+      const value = replaceMacros(macros[name], dependency =>
+        Object.prototype.hasOwnProperty.call(macros, dependency) ? expand(dependency) : undefined);
+      visiting.delete(name);
+      expanded[name] = value;
+      return value;
+    };
+    Object.keys(macros).forEach(expand);
+    return expanded;
   }
 }

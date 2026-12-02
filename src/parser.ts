@@ -1,13 +1,16 @@
 import { IYYLoc, ILexer, ILexHash } from './lexer';
 import { ParseLocation } from './parse-location';
 import { IYY } from './abstract-parser-generator';
-import { IParseTable } from './ll-generator';
 
 const TERROR = 2;
 const EOF = 1;
 
+export interface IParserTableRow {
+  [symbol: number]: number | number[];
+}
+
 export interface IDictionary {
-  table?: IParseTable[];
+  table?: IParserTableRow[];
   defaultActions?: number[][];
   productions_: Array<number| number[]>;
   symbols_: { [symbol: string]: number };
@@ -54,16 +57,16 @@ export interface IParserAction<OutputType> {
 }
 
 export class Parser<OutputType> {
-  table?: IParseTable[];
-  stack: (number | number[])[] = [0];
+  table?: IParserTableRow[];
+  stack: number[] = [0];
   defaultActions?: number[][];
   performAction: (parserAction: IParserAction<OutputType>) => undefined | OutputType;
   productions_: Array<number| number[]>;
   symbols_: { [symbol: string]: number };
   terminals_: { [id: string]: number };
   tstack: number[] = [];
-  vstack: (number | null)[] = [null];
-  lstack: number[] = [];
+  vstack: (string | null)[] = [null];
+  lstack: (IYYLoc | null)[] = [];
   lexer: ILexer;
   // yy: Partial<IParserYY<OutputType>>;
 
@@ -96,7 +99,7 @@ export class Parser<OutputType> {
     // try to recover from error
     for (; ;) {
       // check for error recovery rule in this state
-      if (this.table && (TERROR.toString()) in this.table[state]) {
+      if (this.table && this.table[state] && (TERROR.toString()) in this.table[state]) {
         return depth;
       }
       if (state === 0 || stack_probe < 2) {
@@ -141,8 +144,6 @@ export class Parser<OutputType> {
 
     if (typeof sharedState.yy.parseError === 'function') {
       this.parseError = sharedState.yy.parseError;
-    } else {
-      this.parseError = Object.getPrototypeOf(this).parseError;
     }
 
     // _token_stack:
@@ -197,11 +198,13 @@ export class Parser<OutputType> {
                 text: lexer.match,
                 token: this.terminals_[symbol as number] || symbol,
                 line: lexer.yylineno,
-                loc: yyloc,
+                loc: lexer.yylloc,
                 expected,
                 recoverable: (errorRuleDepth !== Infinity)
               });
-              throw new Error('Uncaught exception. Is this.parseError setup to throw?');
+              if (errorRuleDepth === Infinity) {
+                throw new Error(errStr);
+              }
             } else if (preErrorSymbol !== EOF) {
               errorRuleDepth = this.locateNearestErrorRecoveryRule(state);
             }
@@ -272,7 +275,7 @@ export class Parser<OutputType> {
           len = (this.productions_ as number[][])[(action as number[])[1]][1];
 
           // perform semantic action
-          yyval.$ = vstack[vstack.length - len] || ''; // default to $$ = $1
+          yyval = { $: len ? vstack[vstack.length - len] ?? '' : '' }; // default to $$ = $1
 
           if (!lstack || !Array.isArray(lstack)) {
             throw new Error('lstack in unknown state');
@@ -297,20 +300,20 @@ export class Parser<OutputType> {
 
           // pop off stack
           if (len) {
-            stack = stack.slice(0, -1 * len * 2);
-            vstack = vstack.slice(0, -1 * len);
-            lstack = lstack.slice(0, -1 * len);
+            this.popStack(len);
           }
 
           stack.push((this.productions_[action[1]] as number[])[0]);  // push nonterminal (reduce)
-          vstack.push(yyval.$);
-          lstack.push(yyval._$.toLoc());
+          vstack.push(yyval.$ === undefined ? null : yyval.$);
+          const loc = yyval._$.toLoc();
+          if (yyval._$.range) loc.range = yyval._$.range;
+          lstack.push(loc);
           // goto new state = table[STATE][NONTERMINAL]
           if (!table) {
             throw new Error('table undefined');
           }
           const newState = table[stack[stack.length - 2]][stack[stack.length - 1]]
-          stack.push(newState[0]);
+          stack.push(typeof newState === 'number' ? newState : newState[0]);
           break;
 
         case 3:

@@ -1,13 +1,15 @@
 import { LRGenerator } from './lr-generator';
 import { LRGeneratorItemSet } from './lr-generator-item-set';
 import { LR1GeneratorItem } from './lr1-generator-item';
-import { IGrammar } from './abstract-generator';
+import { IGrammar } from './abstract-parser-generator';
 
-export abstract class LR1Generator<GrammarType extends IGrammar> extends LRGenerator<GrammarType> {
+export class LR1Generator<GrammarType extends IGrammar> extends LRGenerator<GrammarType> {
   Item: typeof LR1GeneratorItem = LR1GeneratorItem;
 
-  constructor(g, opt) {
-    super();
+  constructor(g: GrammarType, opt?: any) {
+    super(g, opt);
+    this.computeLookAheads();
+    this.buildTable();
   }
 
   closureOperation(itemSet /*, closureSet*/ ) {
@@ -27,12 +29,12 @@ export abstract class LR1Generator<GrammarType extends IGrammar> extends LRGener
         if (symbol && this.nonTerminals[symbol]) {
           r = item.remainingHandle();
           b = this.first(item.remainingHandle());
-          if (b.length === 0 || item.production.nullable || this.nullable(r)) {
-            b = b.concat(item.follows);
+          if (this.nullable(r)) {
+            b = Array.from(new Set(b.concat(item.follows)));
           }
           this.nonTerminals[symbol].productions.forEach((production) => {
             const newItem = new this.Item(production, 0, b);
-            if (!closureSet.contains(newItem) && !itemQueue.contains(newItem)) {
+            if (!closureSet.contains(newItem) && !itemQueue.some(queued => queued.id === newItem.id)) {
               itemQueue.push(newItem);
             }
           });
@@ -43,7 +45,7 @@ export abstract class LR1Generator<GrammarType extends IGrammar> extends LRGener
       });
 
       _set = itemQueue;
-    } while (!itemQueue.isEmpty());
+    } while (itemQueue.length > 0);
 
     return closureSet;
   }
@@ -52,7 +54,4 @@ export abstract class LR1Generator<GrammarType extends IGrammar> extends LRGener
     return item.follows;
   }
 
-  go_(symbol: string, handle: string): number {
-    return -1;
-  }
 }

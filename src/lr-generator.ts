@@ -21,15 +21,10 @@ export interface ILRGeneratorOptions {
 }
 
 export abstract class LRGenerator<GrammarType extends IGrammar> extends LookaheadGenerator<GrammarType> {
-  options: ILRGeneratorOptions;
   NONASSOC = 0;
-  DEBUG = false;
-  EOF: string;
-  symbols_: { [symbol: string]: string };
-  states: LRGeneratorCollection;
-  table: LRTable;
+  states!: LRGeneratorCollection;
+  table!: LRTable;
   defaultActions: any;
-  operators: { [symbol: string]: GeneratorOperator };
   Item: typeof LRGeneratorItem = LRGeneratorItem;
   ItemSet: typeof LRGeneratorItemSet = LRGeneratorItemSet;
 
@@ -44,34 +39,67 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
      * */
   buildTable(): void {
     this.states = this.canonicalCollection();
-    this.table = this.parseTable(this.states);
-    this.defaultActions = this.findDefaults(this.table);
+    const table: Array<{ [symbol: number]: number | number[] }> = [];
+    this.states.forEach((state, index) => {
+      const row: { [symbol: number]: number | number[] } = {};
+      table.push(row);
+      for (const symbol in state.edges) {
+        const target = state.edges[symbol] as any as number;
+        row[this.symbols_[symbol]] = this.nonTerminals[symbol] ? target : [1, target];
+      }
+      state.forEach(item => {
+        if (item.markedSymbol === this.EOF) row[this.symbols_[this.EOF]] = [3];
+      });
+      state.reductions.forEach(item => {
+        const lookAheads = typeof (this as any).lookAheads === 'function'
+          ? (this as any).lookAheads(state, item) : this.terminals;
+        lookAheads.forEach((symbol: string) => {
+          const id = this.symbols_[symbol];
+          const previous = row[id];
+          const reduce = [2, item.production.id];
+          if (!previous) {
+            row[id] = reduce;
+          } else if (Array.isArray(previous) && previous[0] === 2) {
+            if (item.production.id < previous[1]) row[id] = reduce;
+            this.conflicts++;
+          } else if (Array.isArray(previous) && previous[0] === 1) {
+            const operator = this.operators[symbol] as GeneratorOperator | undefined;
+            const precedence = item.production.precedence;
+            if (operator && precedence && precedence >= operator.precedence) {
+              if (precedence > operator.precedence || operator.assoc === 'left') row[id] = reduce;
+              else if (operator.assoc === 'nonassoc') delete row[id];
+            } else if (!operator || !precedence) {
+              this.conflicts++;
+            }
+          }
+        });
+      });
+    });
+    this.parser.table = table;
+    this.parser.defaultActions = [];
   }
 
   // find states with only one action, a reduction
-  findDefaults(states: LRGeneratorCollection) {
-    const defaults = {};
-    states.forEach((state, k) => {
-      let i = 0;
-      let act: string = '';
-      for (act in state) {
-        if ({}.hasOwnProperty.call(state, act)) i++;
-      }
-
-      if (i === 1 && state[act][0] === 2) {
-        // only one action in state and it's a reduction
-        defaults[k] = state[act];
+  findDefaults(table: LRTable) {
+    const defaults: { [state: number]: GeneratorAction } = {};
+    Object.keys(table.states).forEach(key => {
+      const state = table.states[Number(key)] as unknown as { [symbol: string]: unknown };
+      const actions = Object.keys(state)
+        .filter(symbol => /^\d+$/.test(symbol))
+        .map(symbol => state[symbol]);
+      if (actions.length === 1 && actions[0] instanceof GeneratorAction && actions[0].isReduce) {
+        defaults[Number(key)] = actions[0];
       }
     });
 
     return defaults;
   }
 
-  closureOperation(itemSet /*, closureSet*/): LRGeneratorItemSet {
+  closureOperation(itemSet: LRGeneratorItemSet /*, closureSet*/): LRGeneratorItemSet {
     const closureSet = new LRGeneratorItemSet(),
-      syms = {};
+      syms: { [symbol: string]: boolean } = {};
 
-    let itemQueue, _set = itemSet;
+    let itemQueue: LRGeneratorItem[], _set: LRGeneratorItemSet | LRGeneratorItem[] = itemSet;
 
     do {
       itemQueue = [];
@@ -102,7 +130,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
 
       _set = itemQueue;
 
-    } while (!itemQueue.isEmpty());
+    } while (itemQueue.length > 0);
 
     return closureSet;
   }
@@ -122,7 +150,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
   /* Create unique set of item sets
    * */
   canonicalCollection(): LRGeneratorCollection {
-    const item1 = new LRGeneratorItem(this.productions[0], 0, [this.EOF]),
+    const item1 = new this.Item(this.productions[0], 0, [this.EOF]),
       firstState = this.closureOperation(new LRGeneratorItemSet([item1])),
       states = new LRGeneratorCollection([firstState]);
     let marked = 0,
@@ -149,9 +177,9 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
     // add goToItemSet to que if not empty or duplicate
     if (!goToItemSet.isEmpty()) {
       states.addItemSet(goToItemSet);
-      itemSet.addEdge(symbol, states); // store goto transition for table
-      states.addItemSet(goToItemSet);
-      goToItemSet.addPredecessor(symbol, itemSet)
+      const stateIndex = states.indexOf(goToItemSet);
+      itemSet.addEdge(symbol, stateIndex as any); // store goto transition for table
+      states.get(stateIndex).addPredecessor(symbol, itemSet);
     }
   }
 
@@ -681,6 +709,10 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
   }
 
   createParser() {
+    return this.parser;
+  }
+
+  createLegacyParser() {
     const p = eval(this.generateModuleExpr());
 
     // for debugging
