@@ -5,7 +5,7 @@ export class LRGeneratorItem {
   id: string | number;
   dotPosition: number;
   follows: (number | string)[];
-  predecessor: number;
+  predecessor?: number;
   markedSymbol: string;
 
   constructor(production: Production, dot: number = 0, f: (number | string)[] = [], predecessor?: number) {
@@ -21,7 +21,7 @@ export class LRGeneratorItem {
     return this.production.handle.slice(this.dotPosition + 1);
   }
 
-  eq(e) {
+  eq(e: LRGeneratorItem): boolean {
     return e.id === this.id;
   }
 
