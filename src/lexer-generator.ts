@@ -1,6 +1,6 @@
 import { ILexerMacros, ILexerOptions, Lexer, LexerPerformAction } from './lexer';
 import { ITerminals } from './parser';
-import { JsonLexerGrammar } from './json-grammar';
+import { JsonLexerGrammar, JsonLexerSettings } from './json-grammar';
 
 export type JsonLexerRule = [string, string] | [string[], string, string];
 
@@ -10,6 +10,7 @@ export interface JsonLexerOptions {
   startConditions?: { [name: string]: number };
   initialState?: string;
   ranges?: boolean;
+  options?: JsonLexerSettings;
   actionInclude?: string;
 }
 
@@ -66,8 +67,11 @@ export class LexerGenerator {
     }
     this.options = { ...lexerOptions, startConditions };
     this.rules = this.buildRules(this.options.rules, this.options.macros || {}, startConditions);
+    const { options: runtimeSettings, ...lexerRuntimeOptions } = this.options;
     const runtimeOptions = {
-      ...this.options,
+      ...runtimeSettings,
+      ...lexerRuntimeOptions,
+      ranges: this.options.ranges ?? this.options.options?.ranges,
       macros: this.options.macros || {},
       rules: this.rules,
       ruleConditions: this.ruleConditions,

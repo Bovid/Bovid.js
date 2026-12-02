@@ -32,6 +32,18 @@ describe('parser generators', () => {
     expect(parser.parse('"hello world"')).toBe('hello world');
   });
 
+  it('uses nested lexer flex settings when parsing', () => {
+    const parser = generate({
+      lex: {
+        options: { flex: true },
+        rules: [['a', "return 'SHORT';"], ['ab', "return 'LONG';"]],
+      },
+      bnf: { start: [['LONG', "return 'long';"]] },
+    }, { type: 'slr' });
+
+    expect(parser.parse('ab')).toBe('long');
+  });
+
   it('parses LL grammars with nullable productions and semantic actions', () => {
     const parser = generate({
       lex: { rules: [['a', "return 'A';"], ['b', "return 'B';"]] },

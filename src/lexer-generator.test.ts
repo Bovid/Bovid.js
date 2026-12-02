@@ -87,6 +87,19 @@ describe('LexerGenerator', () => {
     expect(lexer.lex()).toBe('');
   });
 
+  it('propagates nested runtime settings while preserving top-level ranges', () => {
+    const lexer = new LexerGenerator({
+      ranges: false,
+      options: { ranges: true, flex: true },
+      rules: [['a', "return 'A';"]],
+    }).lexer;
+    lexer.setInput('a', {});
+
+    expect(lexer.options.flex).toBe(true);
+    expect(lexer.lex()).toBe('A');
+    expect(lexer.yylloc.range).toBeUndefined();
+  });
+
   it('does not expand escaped macros or references inside character classes', () => {
     const lexer = new LexerGenerator({ macros: { a: 'z' }, rules: [
       ['\\{a\\}', "return 'LITERAL';"],

@@ -10,12 +10,19 @@ export interface JsonProductionOptions {
 export type JsonProduction = string | (string | string[] | JsonProductionOptions)[];
 export type JsonLexerRule = (string | string[])[];
 
+export interface JsonLexerSettings {
+  flex?: boolean;
+  backtrack_lexer?: boolean;
+  ranges?: boolean;
+  [name: string]: JsonValue | undefined;
+}
+
 export interface JsonLexerGrammar {
   rules: JsonLexerRule[];
   macros?: { [name: string]: string };
   startConditions?: { [name: string]: number };
   initialState?: string;
-  options?: { [name: string]: JsonValue };
+  options?: JsonLexerSettings;
   actionInclude?: string;
   moduleInclude?: string;
 }

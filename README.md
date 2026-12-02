@@ -57,6 +57,8 @@ Supported parser types are `lr0`, `slr`, `lr` (canonical LR(1)), `lalr`, and `ll
 
 Grammars may declare `parseParams` as an array of action parameter names. Supply their values after the `yy` object when parsing, for example `parser.parse(input, {}, value)`; semantic actions can then refer to `value`.
 
+Lexer actions support `this.more()`, `this.less(length)`, `this.input()`, and `this.unput(text)` to combine, shorten, consume, or return matched text. By default, rules use first-match order; set `lex.options.flex` to `true` to choose the longest active match, keeping the earlier rule on ties. `this.reject()` retries the next matching rule and requires `lex.options.backtrack_lexer: true`; it restores lexer state but cannot undo mutations made by user actions to `yy` or other external objects. `lex.options.ranges` enables source ranges, and the legacy top-level `lex.ranges` setting remains supported.
+
 More Documentation
 ------------------
 For more information on creating grammars and using the generated parsers, read the [documentation](http://jison.org/docs).
