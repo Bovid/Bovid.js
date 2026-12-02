@@ -16,6 +16,16 @@ Installation
 ------------
 Jison can be installed for [Node](http://nodejs.org) using [`npm`](http://github.com/isaacs/npm/)
 
+### Development requirements
+
+Use Node.js 24 or newer. To install the locked dependencies, compile the public TypeScript entry point, and run the test suite:
+
+```text
+npm ci
+npm run build
+npm test
+```
+
 Using npm:
 
     npm install jison -g
