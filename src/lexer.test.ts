@@ -7,10 +7,9 @@ describe('Lexer', () => {
         next(): string {
           return 'called next';
         }
-        performAction() { return 0; }
       }
 
-      expect(new TestLexer().lex()).toBe('called next');
+      expect(new TestLexer(() => undefined, { rules: [], macros: {} }).lex()).toBe('called next');
     });
   });
 });
