@@ -16,8 +16,8 @@ export class StickyInputReader extends InputReader {
   }
 
   match(rule: RegExp): RegExpExecArray | null {
-    const match = rule.exec(this.input);
     rule.lastIndex = this.position;
+    const match = rule.exec(this.input);
     if (match !== null) {
       return match;
     }

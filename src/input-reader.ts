@@ -34,14 +34,15 @@ export class InputReader {
   }
 
   substring(start: number, end: number): string {
-    start = (start !== 0 ? this.position + start : this.position);
-    end = (end !== 0 ? start + end : this.length);
+    end = (end !== 0 ? start + end : this.input.length);
     return this.input.substring(start, end);
   }
 
-  match(rule): RegExpMatchArray | null {
+  match(rule: RegExp): RegExpMatchArray | null {
     let match,
       input = this.input;
+
+    rule.lastIndex = 0;
 
     if ((match = input.match(rule)) !== null) {
       return match;
