@@ -3,7 +3,6 @@ import { LALRGrammar } from './lalr-grammar';
 import { Production } from './production';
 import { NonTerminal } from './non-terminal';
 import { IGrammar } from './abstract-parser-generator';
-import { IParserTableRow } from './parser';
 
 export interface IHash {
   [name: string]: string;
@@ -134,22 +133,4 @@ export class LALRGenerator<GrammarType extends IGrammar> extends LRGenerator<Gra
     });
   }
 
-  private toParserTable(table: import('./lr-table').LRTable): IParserTableRow[] {
-    const rows: IParserTableRow[] = [];
-    Object.keys(table.states).forEach(key => {
-      const state = table.states[Number(key)];
-      const row: IParserTableRow = {};
-      Object.keys(state).forEach(symbol => {
-        if (!/^\d+$/.test(symbol)) return;
-        const action = state[Number(symbol)];
-        if (!action) return;
-        if (action.isShift) row[Number(symbol)] = [1, action.state as number];
-        else if (action.isReduce) row[Number(symbol)] = [2, (action.state as Production).id];
-        else if (action.isAccept) row[Number(symbol)] = [3];
-        else if (typeof action.state === 'number') row[Number(symbol)] = action.state;
-      });
-      rows[state.stateIndex] = row;
-    });
-    return rows;
-  }
 }

@@ -260,7 +260,17 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       .replace(/YYABORT/g, 'return false')
       .replace(/YYACCEPT/g, 'return true');
     const performAction = new Function(...parameters, actionsBody);
-    return (action: IParserAction<OutputType>) => performAction.call(action.yyval, action.yytext, action.yyleng, action.yylineno, action.yy, action.action, action.vstack, action.lstack);
+    return (action: IParserAction<OutputType>) => performAction.call(
+      action.yyval,
+      action.yytext,
+      action.yyleng,
+      action.yylineno,
+      action.yy,
+      action.action,
+      action.vstack,
+      action.lstack,
+      ...(action.parseParams || []),
+    );
   }
 
   buildParserDictionary(bnf: NonNullable<JsonGrammar['bnf']>): IDictionary {

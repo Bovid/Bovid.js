@@ -65,7 +65,7 @@ class LLParser<OutputType> extends Parser<OutputType> {
     this.yy = parser.yy;
   }
 
-  parse(input: string, yy: Partial<IParserYY<OutputType>> = {}): OutputType | boolean {
+  parse(input: string, yy: Partial<IParserYY<OutputType>> = {}, ...parseParams: unknown[]): OutputType | boolean {
     const lexer = this.lexer;
     const sharedYY = { ...this.yy, ...yy, lexer, parser: this } as IParserYY<OutputType>;
     lexer.setInput(input, sharedYY);
@@ -74,8 +74,8 @@ class LLParser<OutputType> extends Parser<OutputType> {
     const locationStack: (IYYLoc | null)[] = this.lstack = [lexer.yylloc];
     const tasks: LLTask[] = [{ kind: 'symbol', symbol: this.startSymbol, root: true }];
     let lookahead: number | undefined;
-    let expansionsWithoutInput = 0;
-    const expansionLimit = Math.max(100, this.productions.length * 4);
+    let inputProgress = 0;
+    const activeExpansions: Array<{ symbol: string; inputProgress: number }> = [];
     let yytext: string | null = '';
     let yyleng = 0;
     let yylineno = 0;
@@ -107,8 +107,11 @@ class LLParser<OutputType> extends Parser<OutputType> {
           action: production.id,
           vstack: valueStack,
           lstack: locationStack,
+          parseParams,
         });
         if (typeof result !== 'undefined') return result;
+
+        activeExpansions.pop();
 
         if (length) {
           valueStack.length -= length;
@@ -134,9 +137,11 @@ class LLParser<OutputType> extends Parser<OutputType> {
 
         const production = this.productions[productionIds[0]];
         if (!production) throw new Error(`Invalid LL production: ${productionIds[0]}.`);
-        if (++expansionsWithoutInput > expansionLimit) {
+        if (activeExpansions.some(expansion =>
+          expansion.symbol === task.symbol && expansion.inputProgress === inputProgress)) {
           throw new Error(`LL parser made no input progress while expanding '${task.symbol}'.`);
         }
+        activeExpansions.push({ symbol: task.symbol, inputProgress });
         tasks.push({ kind: 'reduce', production, root: !!task.root });
         for (let i = production.handle.length - 1; i >= 0; i--) {
           tasks.push({ kind: 'symbol', symbol: production.handle[i] });
@@ -151,7 +156,7 @@ class LLParser<OutputType> extends Parser<OutputType> {
         yyleng = lexer.yyleng;
         yylineno = lexer.yylineno;
         lookahead = undefined;
-        expansionsWithoutInput = 0;
+        inputProgress++;
       }
     }
 

@@ -5,8 +5,10 @@ import { IYY } from './abstract-parser-generator';
 const TERROR = 2;
 const EOF = 1;
 
+export type IParserTableAction = number | IParserTableAction[];
+
 export interface IParserTableRow {
-  [symbol: number]: number | number[];
+  [symbol: number]: IParserTableAction;
 }
 
 export interface IDictionary {
@@ -54,6 +56,7 @@ export interface IParserAction<OutputType> {
   action: number;
   vstack: (string | null)[];
   lstack: (IYYLoc | null)[];
+  parseParams?: unknown[];
 }
 
 export class Parser<OutputType> {
@@ -112,7 +115,7 @@ export class Parser<OutputType> {
   }
 
 
-  parse(input: string, yy: Partial<IParserYY<OutputType>> = {}): OutputType | boolean {
+  parse(input: string, yy: Partial<IParserYY<OutputType>> = {}, ...parseParams: unknown[]): OutputType | boolean {
     let stack = this.stack = [0],
         tstack = this.tstack = [], // token stack
         vstack: (null | string)[] = this.vstack = [null], // semantic value stack
@@ -140,15 +143,15 @@ export class Parser<OutputType> {
 
     let ranges = lexer?.options?.ranges;
 
-    if (typeof sharedState.yy.parseError === 'function') {
-      this.parseError = sharedState.yy.parseError;
-    }
+    const parseError = typeof sharedState.yy.parseError === 'function'
+      ? sharedState.yy.parseError as (error: string, hash: ILexHash) => void
+      : this.parseError.bind(this);
 
     // _token_stack:
     let symbol: number | null = null;
     let preErrorSymbol;
     let state: number;
-    let action: number | number[] | 0 | undefined;
+    let action: IParserTableAction | undefined;
     let a;
     let r;
     let yyval: IYYVal = {};
@@ -172,7 +175,7 @@ export class Parser<OutputType> {
 
       _handle_error:
         // handle parse error
-          if (typeof action === 'undefined' || !(action as number[]).length || !(action as number[])[0]) {
+          if (typeof action === 'undefined' || !Array.isArray(action) || !action.length || !action[0]) {
             let errorRuleDepth;
             let errStr = '';
 
@@ -192,7 +195,7 @@ export class Parser<OutputType> {
                 }
               }
               errStr = 'Parse error on line ' + (yylineno + 1) + ":\n" + lexer.showPosition() + "\nExpecting " + expected.join(', ') + ", got '" + (symbol ? this.terminals_[symbol] || symbol : '') + "'";
-              this.parseError(errStr, {
+              parseError(errStr, {
                 text: lexer.match,
                 token: symbol,
                 line: lexer.yylineno,
@@ -235,11 +238,14 @@ export class Parser<OutputType> {
           }
 
       // this shouldn't happen, unless resolve defaults are off
-      if (((action as unknown) as number[][])[0] instanceof Array && ((action as unknown) as number[]).length > 1) {
+      if (!Array.isArray(action)) {
+        throw new Error(`Parse Error: invalid action at state: ${state}, token: ${symbol}`);
+      }
+      if (Array.isArray(action[0]) && action.length > 1) {
         throw new Error(`Parse Error: multiple actions possible at state: ${state}, token: ${symbol}`);
       }
 
-      switch (((action as unknown) as number[])[0]) {
+      switch (Array.isArray(action[0]) ? undefined : action[0]) {
         case 1: 
           // shift
           // this.shiftCount++;
@@ -247,7 +253,7 @@ export class Parser<OutputType> {
           stack.push(symbol as number);
           vstack.push(lexer.yytext);
           lstack.push(lexer.yylloc);
-          stack.push(Array.isArray(action) ? action[1] : Infinity); // push state
+          stack.push(Array.isArray(action) && typeof action[1] === 'number' ? action[1] : Infinity); // push state
           symbol = null;
           if (!preErrorSymbol) { // normal execution/no error
             yyleng = lexer.yyleng;
@@ -267,10 +273,11 @@ export class Parser<OutputType> {
         case 2:
           // reduce
           //this.reductionCount++;
-          if (typeof action === 'undefined' || !Array.isArray(action) || typeof action[1] !== 'number') {
+          if (typeof action[1] !== 'number') {
             throw new Error('action in unknown state');
           }
-          len = (this.productions_ as number[][])[(action as number[])[1]][1];
+          const productionId = action[1];
+          len = (this.productions_ as number[][])[productionId][1];
 
           // perform semantic action
           yyval = { $: len ? vstack[vstack.length - len] ?? '' : '' }; // default to $$ = $1
@@ -287,9 +294,10 @@ export class Parser<OutputType> {
             yyleng,
             yylineno,
             yy: sharedState.yy,
-            action: action[1],
+            action: productionId,
             vstack,
-            lstack
+            lstack,
+            parseParams,
           });
 
           if (typeof r !== 'undefined') {
@@ -301,7 +309,7 @@ export class Parser<OutputType> {
             this.popStack(len);
           }
 
-          stack.push((this.productions_[action[1]] as number[])[0]);  // push nonterminal (reduce)
+          stack.push((this.productions_[productionId] as number[])[0]);  // push nonterminal (reduce)
           vstack.push(yyval.$ === undefined ? null : yyval.$);
           const loc = yyval._$.toLoc();
           if (yyval._$.range) loc.range = yyval._$.range;
@@ -311,7 +319,9 @@ export class Parser<OutputType> {
             throw new Error('table undefined');
           }
           const newState = table[stack[stack.length - 2]][stack[stack.length - 1]]
-          stack.push(typeof newState === 'number' ? newState : newState[0]);
+          if (typeof newState === 'number') stack.push(newState);
+          else if (Array.isArray(newState) && typeof newState[0] === 'number') stack.push(newState[0]);
+          else throw new Error('goto state in unknown state');
           break;
 
         case 3:

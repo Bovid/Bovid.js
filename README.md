@@ -42,6 +42,7 @@ const parser = generate({
     ],
   },
   bnf: {
+    start: [['expression', 'return $1;']],
     expression: [
       ['expression + NUMBER', '$$ = $1 + Number($3);'],
       ['NUMBER', '$$ = Number($1);'],
@@ -53,6 +54,8 @@ console.log(parser.parse('12 + 30')); // 42
 ```
 
 Supported parser types are `lr0`, `slr`, `lr` (canonical LR(1)), `lalr`, and `ll` (LL(1)). The current TypeScript API returns an in-memory parser; the legacy CLI and standalone source-generation workflow are not exposed by this entry point.
+
+Grammars may declare `parseParams` as an array of action parameter names. Supply their values after the `yy` object when parsing, for example `parser.parse(input, {}, value)`; semantic actions can then refer to `value`.
 
 More Documentation
 ------------------

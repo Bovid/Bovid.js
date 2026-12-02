@@ -17,6 +17,7 @@ import { Production } from './production';
 import { GeneratorAction } from './generator-action';
 import { GeneratorOperator } from './generator-operator';
 import { IGrammar, IOptions } from './abstract-parser-generator';
+import { IParserTableAction, IParserTableRow } from './parser';
 
 export interface ILRGeneratorOptions extends IOptions {
   noDefaultResolve?: boolean;
@@ -47,44 +48,35 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
      * */
   buildTable(): void {
     this.states = this.canonicalCollection();
-    const table: Array<{ [symbol: number]: number | number[] }> = [];
-    this.states.forEach((state, index) => {
-      const row: { [symbol: number]: number | number[] } = {};
-      table.push(row);
-      for (const symbol in state.edges) {
-        const target = state.edges[symbol];
-        row[this.symbols_[symbol]] = this.nonTerminals[symbol] ? target : [1, target];
-      }
-      state.forEach(item => {
-        if (item.markedSymbol === this.EOF) row[this.symbols_[this.EOF]] = [3];
-      });
-      state.reductions.forEach(item => {
-        const lookAheads = typeof (this as any).lookAheads === 'function'
-          ? (this as any).lookAheads(state, item) : this.terminals;
-        lookAheads.forEach((symbol: string) => {
-          const id = this.symbols_[symbol];
-          const previous = row[id];
-          const reduce = [2, item.production.id];
-          if (!previous) {
-            row[id] = reduce;
-          } else if (Array.isArray(previous) && previous[0] === 2) {
-            if (item.production.id < previous[1]) row[id] = reduce;
-            this.conflicts++;
-          } else if (Array.isArray(previous) && previous[0] === 1) {
-            const operator = this.operators[symbol] as GeneratorOperator | undefined;
-            const precedence = item.production.precedence;
-            if (operator && precedence && precedence >= operator.precedence) {
-              if (precedence > operator.precedence || operator.assoc === 'left') row[id] = reduce;
-              else if (operator.assoc === 'nonassoc') delete row[id];
-            } else if (!operator || !precedence) {
-              this.conflicts++;
-            }
-          }
-        });
-      });
-    });
-    this.parser.table = table;
+    this.table = this.parseTable(this.states);
+    this.defaultActions = this.findDefaults(this.table);
+    this.parser.table = this.toParserTable(this.table);
     this.parser.defaultActions = [];
+  }
+
+  protected toParserTable(table: LRTable): IParserTableRow[] {
+    const rows: IParserTableRow[] = [];
+    const toAction = (action: GeneratorAction): IParserTableAction => {
+      if (action.isShift) return [1, action.state as number];
+      if (action.isReduce) return [2, (action.state as Production).id];
+      if (action.isAccept) return [3];
+      return action.state as number;
+    };
+
+    Object.keys(table.states).forEach(key => {
+      const state = table.states[Number(key)];
+      const row: IParserTableRow = {};
+      Object.keys(state).forEach(symbol => {
+        if (!/^\d+$/.test(symbol)) return;
+        const action = state[Number(symbol)];
+        if (!action) return;
+        row[Number(symbol)] = Array.isArray(action)
+          ? action.map(toAction)
+          : toAction(action);
+      });
+      rows[state.stateIndex] = row;
+    });
+    return rows;
   }
 
   // find states with only one action, a reduction
@@ -210,7 +202,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
       const state = new State(k, itemSet);
       table.addState(k, state);
       
-      let action: GeneratorAction,
+      let action: GeneratorAction | GeneratorAction[],
         stackSymbol: string;
 
       // set shift and goto actions
@@ -250,14 +242,17 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
         terminals.forEach((stackSymbol) => {
           action = state[this.symbols_[stackSymbol]] || new GeneratorAction(null);
           const operator = operators[stackSymbol];
+          const reduce = new GeneratorAction(item.production).reduce();
 
           // Reading a terminal and current position is at the end of a production, try to reduce
-          if (action.isShift || action.isReduce) {
+          if (Array.isArray(action)) {
+            if (!action.some(existing => existing.state === reduce.state)) action.push(reduce);
+          } else if (action.isShift || action.isReduce) {
             const resolution = this.resolveConflict(
               item.production,
               stackSymbol,
               operator,
-              new GeneratorAction(item.production).reduce(),
+              reduce,
               action
             );
             resolution.state = k;
@@ -269,7 +264,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
                 conflictedStates.push(state);
               }
               if (this.options.noDefaultResolve) {
-                action = resolution.reduce.reduce();
+                action = [resolution.shift, resolution.reduce];
               }
             } else {
               action = resolution.action;
@@ -277,7 +272,9 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
           } else {
             action = new GeneratorAction(item.production).reduce();
           }
-          if (action.state !== null) {
+          if (Array.isArray(action)) {
+            state[this.symbols_[stackSymbol]] = action;
+          } else if (action.state !== null) {
             state[this.symbols_[stackSymbol]] = action;
           } else if (action.isNonAssociative) {
             state[this.symbols_[stackSymbol]] = undefined;
