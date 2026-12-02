@@ -5,11 +5,11 @@ import { LR1Generator } from './lr1-generator';
 import { LLGenerator } from './ll-generator';
 import { LALRGenerator } from './lalr-generator';
 import { IGrammar, IOptions } from './abstract-parser-generator';
-import { LRGenerator } from './lr-generator';
+import { Parser } from './parser';
 
-function generate(g: IGrammar, options: IOptions = {}) {
+function generate(g: IGrammar, options: IOptions = {}): Parser<any> {
   const opt: IOptions = { ...g.options, ...options };
-  let generator: LRGenerator<IGrammar>;
+  let generator: { createParser: () => Parser<any> };
   switch (opt.type) {
     case 'lr0':
       generator = new LR0Generator(g, opt);
@@ -21,7 +21,8 @@ function generate(g: IGrammar, options: IOptions = {}) {
       generator = new LR1Generator(g, opt);
       break;
     case 'll':
-      throw new Error('The LL parser generator is not implemented.');
+      generator = new LLGenerator(g, opt);
+      break;
     default:
       generator = new LALRGenerator(g, opt);
   }
@@ -38,3 +39,5 @@ export {
   LR1Generator,
   LLGenerator
 };
+
+export type { IGrammar, IOptions };

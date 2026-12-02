@@ -9,7 +9,7 @@ describe('parser generators', () => {
     },
   };
 
-  it.each(['slr', 'lalr', 'lr'])('generates a %s parser with semantic actions', type => {
+  it.each(['lr0', 'slr', 'lalr', 'lr'])('generates a %s parser with semantic actions', type => {
     const parser = generate(grammar, { type });
     expect(parser.parse('12 + 30')).toBe(42);
     expect(() => parser.parse('12 +')).toThrow();
@@ -30,5 +30,28 @@ describe('parser generators', () => {
     }, { type: 'slr' });
 
     expect(parser.parse('"hello world"')).toBe('hello world');
+  });
+
+  it('parses LL grammars with nullable productions and semantic actions', () => {
+    const parser = generate({
+      lex: { rules: [['a', "return 'A';"], ['b', "return 'B';"]] },
+      bnf: {
+        start: [['optional B', 'return $1 + $2;']],
+        optional: [['A', '$$ = $1;'], ['', "$$ = '';" ]],
+      },
+    }, { type: 'll' });
+
+    expect(parser.parse('ab')).toBe('ab');
+    expect(parser.parse('b')).toBe('b');
+    expect(() => parser.parse('a')).toThrow();
+  });
+
+  it('rejects conflicting LL(1) alternatives', () => {
+    const parser = generate({
+      lex: { rules: [['a', "return 'A';"]] },
+      bnf: { start: ['A', 'A A'] },
+    }, { type: 'll' });
+
+    expect(() => parser.parse('a')).toThrow(/LL conflict/);
   });
 });

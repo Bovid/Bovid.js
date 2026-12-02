@@ -8,13 +8,13 @@ Bovid.js (a fork of Jison for performance, Jison is mentioned below until Bovid.
 An API for creating parsers in JavaScript
 -----------------------------------------
 
-Bovid.js generates bottom-up parsers in JavaScript. Its API is similar to Bison's, hence the name. It supports many of Bison's major features, plus some of its own. If you are new to parser generators such as Bison, and Context-free Grammars in general, a [good introduction][1] is found in the Bison manual. If you already know Bison, Jison should be easy to pickup.
+The TypeScript API creates in-memory parsers from JSON grammar definitions. It supports LR(0), SLR, LR(1), LALR, and LL(1) parser algorithms.
 
-Briefly, Bovid.js takes a JSON encoded grammar or Bison style grammar and outputs a JavaScript file capable of parsing the language described by that grammar. You can then use the generated script to parse inputs and accept, reject, or perform actions based on the input.
+Semantic actions are evaluated when the parser processes input. The legacy command-line and standalone source-generation workflow are not exposed by the current TypeScript entry point.
 
 Installation
 ------------
-Jison can be installed for [Node](http://nodejs.org) using [`npm`](http://github.com/isaacs/npm/)
+Bovid.js can be installed for [Node](http://nodejs.org) using [`npm`](http://github.com/isaacs/npm/).
 
 ### Development requirements
 
@@ -26,82 +26,33 @@ npm run build
 npm test
 ```
 
-Using npm:
+### Using the TypeScript API
 
-    npm install jison -g
+The package exports an in-memory parser generator and the bundled BNF, EBNF, and lexer-spec parsers. For example:
 
-Usage from the command line
------------------------
+```js
+const { generate } = require('bovid');
 
-Clone the github repository for examples:
+const parser = generate({
+  lex: {
+    rules: [
+      ['\\s+', ''],
+      ['[0-9]+', "return 'NUMBER';"],
+      ['\\+', "return '+';"],
+    ],
+  },
+  bnf: {
+    expression: [
+      ['expression + NUMBER', '$$ = $1 + Number($3);'],
+      ['NUMBER', '$$ = Number($1);'],
+    ],
+  },
+}, { type: 'slr' });
 
-    git clone git://github.com/zaach/jison.git
-    cd jison/examples
+console.log(parser.parse('12 + 30')); // 42
+```
 
-Now you're ready to generate some parsers:
-
-    jison calculator.jison
-
-This will generate `calculator.js` in your current working directory. This file can be used to parse an input file, like so:
-
-    echo "2^32 / 1024" > testcalc
-    node calculator.js testcalc
-
-This will print out `4194304`.
-
-Full cli option list:
-
-    Usage: jison [file] [lexfile] [options]
-
-    file        file containing a grammar
-    lexfile     file containing a lexical grammar
-
-    Options:
-       -j, --json                    force jison to expect a grammar in JSON format
-       -o FILE, --outfile FILE       Filename and base module name of the generated parser
-       -t, --debug                   Debug mode
-       -m TYPE, --module-type TYPE   The type of module to generate (commonjs, amd, js)
-       -p TYPE, --parser-type TYPE   The type of algorithm to use for the parser (lr0, slr, lalr, lr)
-       -V, --version                 print version and exit
-
-
-Usage from a CommonJS module
---------------------------
-
-You can generate parsers programatically from JavaScript as well. Assuming Jison is in your commonjs environment's load path:
-
-    // mygenerator.js
-    var Parser = require("jison").Parser;
-    
-    // a grammar in JSON
-    var grammar = {
-        "lex": {
-            "rules": [
-               ["\\s+", "/* skip whitespace */"],
-               ["[a-f0-9]+", "return 'HEX';"]
-            ]
-        },
-    
-        "bnf": {
-            "hex_strings" :[ "hex_strings HEX",
-                             "HEX" ]
-        }
-    };
-    
-    // `grammar` can also be a string that uses jison's grammar format
-    var parser = new Parser(grammar);
-    
-    // generate source, ready to be written to disk
-    var parserSource = parser.generate();
-    
-    // you can also use the parser directly from memory
-    
-    // returns true
-    parser.parse("adfe34bc e82a");
-    
-    // throws lexical error
-    parser.parse("adfe34bc zxg");
-
+Supported parser types are `lr0`, `slr`, `lr` (canonical LR(1)), `lalr`, and `ll` (LL(1)). The current TypeScript API returns an in-memory parser; the legacy CLI and standalone source-generation workflow are not exposed by this entry point.
 
 More Documentation
 ------------------

@@ -2,6 +2,7 @@ import { IGrammar } from '../abstract-parser-generator';
 import { JsonLexerGrammar } from '../json-grammar';
 import { LexGenerator } from '../lex-parser/lex-generator';
 import { LR1Generator } from '../lr1-generator';
+import { transform } from '../ebnf-parser/ebnf-transform';
 import grammar from './grammar.json';
 
 export type IBnfGrammar = IGrammar;
@@ -28,7 +29,6 @@ export class BnfGenerator extends LR1Generator<IBnfGrammar> {
     runtimeGrammar.actionInclude = 'var transform = yy.transform; var ebnf = !!(yy.options && yy.options.ebnf);';
     super(runtimeGrammar, options);
 
-    const { transform } = require('../ebnf-parser/ebnf-transform') as { transform: (grammar: any) => any };
     this.parser.yy = {
       transform,
       addDeclaration: (target: IBnfGrammar, declaration: IBnfDeclaration) =>

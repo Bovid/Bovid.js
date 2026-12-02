@@ -18,7 +18,7 @@ export interface IDictionary {
 }
 
 export interface ITerminals {
-  [id: string]: number;
+  [id: string]: string;
 }
 
 export interface IParserYY<OutputType> extends IYY {
@@ -63,7 +63,7 @@ export class Parser<OutputType> {
   performAction: (parserAction: IParserAction<OutputType>) => undefined | OutputType;
   productions_: Array<number| number[]>;
   symbols_: { [symbol: string]: number };
-  terminals_: { [id: string]: number };
+  terminals_: ITerminals;
   tstack: number[] = [];
   vstack: (string | null)[] = [null];
   lstack: (IYYLoc | null)[] = [];
@@ -145,7 +145,7 @@ export class Parser<OutputType> {
     }
 
     // _token_stack:
-    let symbol: string | number | null = null;
+    let symbol: number | null = null;
     let preErrorSymbol;
     let state: number;
     let action: number | number[] | 0 | undefined;
@@ -194,7 +194,7 @@ export class Parser<OutputType> {
               errStr = 'Parse error on line ' + (yylineno + 1) + ":\n" + lexer.showPosition() + "\nExpecting " + expected.join(', ') + ", got '" + (symbol ? this.terminals_[symbol] || symbol : '') + "'";
               this.parseError(errStr, {
                 text: lexer.match,
-                token: this.terminals_[symbol as number] || symbol,
+                token: symbol,
                 line: lexer.yylineno,
                 loc: lexer.yylloc,
                 expected,

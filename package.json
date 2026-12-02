@@ -14,7 +14,6 @@
     "tokenizer",
     "compiler"
   ],
-  "preferGlobal": true,
   "repository": {
     "type": "git",
     "url": "git://github.com/zaach/jison.git"
@@ -23,8 +22,9 @@
     "email": "jison@librelist.com",
     "url": "http://github.com/zaach/jison/issues"
   },
-  "main": "lib/jison",
-  "bin": "lib/cli.js",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
   "engines": {
     "node": ">=24"
   },
@@ -51,7 +51,7 @@
   "scripts": {
     "test": "jest",
     "build": "tsc",
-    "compile": "node lib/bovid.js src/bnf-parser/index.y src/bnf-parser/index.l"
+    "prepare": "npm run build"
   },
   "homepage": "http://jison.org",
   "eslintConfig": {
