@@ -26,14 +26,13 @@ export class LRGeneratorItemSet<T extends LRGeneratorItem = LRGeneratorItem> {
     this.shifts = false;
     this.inadequate = false;
     this.hash_ = {};
-    this.predecessors = null;
     for (var i = this._items.length - 1; i >= 0; i--) {
       this.hash_[this._items[i].id.toString()] = true; //i;
     }
   }
 
-  concat(_set): this {
-    const a = _set._items || _set;
+  concat(_set: LRGeneratorItemSet<T> | T[]): this {
+    const a = _set instanceof LRGeneratorItemSet ? _set._items : _set;
     for (let i = a.length - 1; i >= 0; i--) {
       this.hash_[a[i].id] = true; //i;
     }
@@ -67,14 +66,10 @@ export class LRGeneratorItemSet<T extends LRGeneratorItem = LRGeneratorItem> {
   }
 
   valueOf() {
-    var v = this._items
+    return this._items
       .map((a: T) => a.id)
       .sort()
       .join('|');
-    this.valueOf = function toValue_inner() {
-      return v;
-    };
-    return v;
   }
 
   isEmpty(): boolean {

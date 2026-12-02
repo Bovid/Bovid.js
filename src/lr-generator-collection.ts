@@ -1,11 +1,11 @@
 import { LRGeneratorItemSet } from './lr-generator-item-set';
 
 export class LRGeneratorCollection {
-  has: { [state: string]: boolean } = {};
   itemSetStates: LRGeneratorItemSet[];
 
   constructor(itemSetStates: LRGeneratorItemSet[]) {
-    this.itemSetStates = itemSetStates.slice(0);
+    this.itemSetStates = [];
+    itemSetStates.forEach(itemSet => this.addItemSet(itemSet));
   }
 
   get length(): number {
@@ -17,18 +17,17 @@ export class LRGeneratorCollection {
   }
 
   addItemSet(itemSet: LRGeneratorItemSet): void {
-    const v = itemSet.valueOf();
-    if (this.has[v]) return;
-    this.has[v] = true;
+    if (this.hasItemSet(itemSet)) return;
     this.itemSetStates.push(itemSet);
   }
 
   hasItemSet(itemSet: LRGeneratorItemSet): boolean {
-    return this.itemSetStates.indexOf(itemSet) !== -1;
+    return this.indexOf(itemSet) !== -1;
   }
 
   indexOf(itemSet: LRGeneratorItemSet): number {
-    return this.itemSetStates.indexOf(itemSet);
+    const value = itemSet.valueOf();
+    return this.itemSetStates.findIndex(state => state.valueOf() === value);
   }
 
   forEach(fn: (state: LRGeneratorItemSet, index: number) => void): void {
