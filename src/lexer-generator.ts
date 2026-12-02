@@ -7,6 +7,8 @@ export type JsonLexerRule = [string, string] | [string[], string, string];
 export interface JsonLexerOptions {
   rules: JsonLexerRule[];
   macros?: ILexerMacros;
+  startConditions?: { [name: string]: number };
+  initialState?: string;
   ranges?: boolean;
   actionInclude?: string;
 }
@@ -45,13 +47,32 @@ export class LexerGenerator {
   lexer: Lexer;
   options: JsonLexerOptions;
   rules: RegExp[];
+  private ruleConditions: Array<string[] | null> = [];
+  private eofRules: boolean[] = [];
   private yy: object = {};
 
   constructor(options: JsonLexerOptions | ILexerOptions | JsonLexerGrammar, tokens: ITerminals = {}) {
     // ILexerOptions currently describes runtime rules differently from JSON rules.
-    this.options = options as unknown as JsonLexerOptions;
-    this.rules = this.buildRules(this.options.rules, this.options.macros || {});
-    const runtimeOptions = { ...options, macros: options.macros || {}, rules: this.rules } as unknown as ILexerOptions;
+    const lexerOptions = options as unknown as JsonLexerOptions;
+    const startConditions = { ...(lexerOptions.startConditions || {}) };
+    if (!Object.prototype.hasOwnProperty.call(startConditions, 'INITIAL')) startConditions.INITIAL = 0;
+    Object.keys(startConditions).forEach(name => {
+      if (startConditions[name] !== 0 && startConditions[name] !== 1) {
+        throw new Error(`Invalid lexer state flag for ${name}.`);
+      }
+    });
+    if (lexerOptions.initialState && !Object.prototype.hasOwnProperty.call(startConditions, lexerOptions.initialState)) {
+      throw new Error(`Unknown initial lexer state: ${lexerOptions.initialState}`);
+    }
+    this.options = { ...lexerOptions, startConditions };
+    this.rules = this.buildRules(this.options.rules, this.options.macros || {}, startConditions);
+    const runtimeOptions = {
+      ...this.options,
+      macros: this.options.macros || {},
+      rules: this.rules,
+      ruleConditions: this.ruleConditions,
+      eofRules: this.eofRules,
+    } as unknown as ILexerOptions;
     this.lexer = new this.Lexer(this.buildPerformAction(tokens), runtimeOptions);
     const setInput = this.lexer.setInput.bind(this.lexer);
     this.lexer.setInput = (input, yy) => {
@@ -62,10 +83,9 @@ export class LexerGenerator {
 
   buildPerformAction(tokens: ITerminals): LexerPerformAction {
     const actions = this.options.rules.map((rule, i) => {
-      if (rule.length !== 2 || typeof rule[0] !== 'string' || typeof rule[1] !== 'string') {
-        throw new Error(`Unsupported lexer state or invalid rule at index ${i}.`);
-      }
-      return `case ${i}: {\n${rule[1]}\n}\nbreak;`;
+      const action = rule.length === 2 ? rule[1] : rule.length === 3 ? rule[2] : undefined;
+      if (typeof action !== 'string') throw new Error(`Invalid lexer rule at index ${i}.`);
+      return `case ${i}: {\n${action}\n}\nbreak;`;
     });
     // Actions are executable JavaScript supplied by the grammar, not sandboxed code.
     const perform = new Function('yy', 'yy_', 'ruleIndex',
@@ -75,18 +95,43 @@ export class LexerGenerator {
       const token = perform.call(this.lexer, this.yy, this.lexer, ruleIndex);
       const result = typeof token === 'string' && Object.prototype.hasOwnProperty.call(tokens, token)
         ? tokens[token] : token;
-      // LexerPerformAction currently excludes numeric parser tokens, although the runtime passes them through.
-      return result as string | undefined;
+      return result as string | number | undefined;
     };
   }
 
-  buildRules(rules: JsonLexerRule[], macros: ILexerMacros = {}): RegExp[] {
+  buildRules(
+    rules: JsonLexerRule[],
+    macros: ILexerMacros = {},
+    startConditions: { [name: string]: number } = this.options.startConditions || { INITIAL: 0 },
+  ): RegExp[] {
     const expanded = this.prepareMacros(macros);
+    this.ruleConditions = [];
+    this.eofRules = [];
     return rules.map((rule, i) => {
-      if (rule.length !== 2 || typeof rule[0] !== 'string' || typeof rule[1] !== 'string') {
-        throw new Error(`Unsupported lexer state or invalid rule at index ${i}.`);
+      let conditions: string[] | null = null;
+      let sourcePattern: string;
+      if (rule.length === 2 && typeof rule[0] === 'string' && typeof rule[1] === 'string') {
+        sourcePattern = rule[0];
+      } else if (rule.length === 3 && Array.isArray(rule[0]) && rule[0].every(state => typeof state === 'string') &&
+          typeof rule[1] === 'string' && typeof rule[2] === 'string') {
+        const names = rule[0] as string[];
+        if (names.includes('*')) {
+          conditions = Object.keys(startConditions);
+        } else {
+          conditions = names.slice();
+          conditions.forEach(name => {
+            if (!Object.prototype.hasOwnProperty.call(startConditions, name)) {
+              throw new Error(`Unknown lexer state in rule ${i}: ${name}`);
+            }
+          });
+        }
+        sourcePattern = rule[1] as string;
+      } else {
+        throw new Error(`Invalid lexer rule at index ${i}.`);
       }
-      const pattern = replaceMacros(rule[0], name =>
+      this.ruleConditions.push(conditions);
+      this.eofRules.push(sourcePattern === '$');
+      const pattern = replaceMacros(sourcePattern, name =>
         Object.prototype.hasOwnProperty.call(expanded, name) ? expanded[name] : undefined);
       return new RegExp(`^(?:${pattern})`);
     });

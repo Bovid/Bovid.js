@@ -46,7 +46,7 @@ export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends A
       }
       return firsts;
     }
-    return this.nonTerminals[symbol] ? (this.nonTerminals[symbol].first as unknown as string[]).slice() : [symbol];
+    return this.nonTerminals[symbol] ? this.nonTerminals[symbol].first.slice() : [symbol];
   }
 
   // fixed-point calculation of FIRST sets
@@ -57,8 +57,8 @@ export abstract class LookaheadGenerator<GrammarType extends IGrammar> extends A
       cont = false;
       this.productions.forEach(production => {
         const firsts = this.first(production.handle);
-        production.first = firsts as unknown as number[];
-        const target = this.nonTerminals[production.symbol].first as unknown as string[];
+        production.first = firsts;
+        const target = this.nonTerminals[production.symbol].first;
         const oldcount = target.length;
         this.union(target, firsts);
         if (target.length !== oldcount) cont = true;

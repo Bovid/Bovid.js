@@ -1,5 +1,7 @@
-import { AbstractParserGenerator, IGrammar } from '../abstract-generator';
+
+import { IGrammar } from '../abstract-parser-generator';
 import { Lexer, LexerRules } from '../lexer';
+import { LR1Generator } from '../lr1-generator';
 import grammar from './grammar.json';
 
 export interface IEbnfParserGrammar extends IGrammar {
@@ -25,6 +27,11 @@ export interface IEbnfParserGrammar extends IGrammar {
   }
 }
 
-export class EbnfGenerator extends AbstractParserGenerator<string, IEbnfParserGrammar> {
-  grammar = grammar;
+export class EbnfGenerator extends LR1Generator<IEbnfParserGrammar> {
+  constructor(options: any = {}) {
+    const runtimeGrammar = JSON.parse(JSON.stringify(grammar)) as IEbnfParserGrammar;
+    const whitespace = runtimeGrammar.lex.rules.find(rule => rule[0] === 's+' && rule[1] === '/* skip whitespace */');
+    if (whitespace) whitespace[0] = '\\s+';
+    super(runtimeGrammar, options);
+  }
 }

@@ -3,7 +3,7 @@ import { Production } from './production';
 export class NonTerminal {
   symbol: string;
   productions: Production[];
-  first: number[];
+  first: string[];
   follows: string[];
   nullable: boolean;
 

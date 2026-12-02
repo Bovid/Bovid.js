@@ -1,16 +1,14 @@
-import { LRGeneratorCollection } from "./lr-generator-collection";
-import { LRGeneratorItemSet } from "./lr-generator-item-set";
 import { Production } from "./production";
 
 
 export class GeneratorAction {
-  isShift: boolean;
-  isAccept: boolean;
-  isReduce: boolean;
-  isNonAssociative: boolean;
+  isShift: boolean = false;
+  isAccept: boolean = false;
+  isReduce: boolean = false;
+  isNonAssociative: boolean = false;
 
   constructor(
-    public state: LRGeneratorCollection | Production | null
+    public state: number | Production | null
     ) {
   }
 

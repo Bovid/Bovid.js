@@ -44,7 +44,7 @@ export interface IYY {
   freshLine?: boolean;
   xed?: boolean;
   ruleSection?: boolean;
-  addDeclaration?: () => {};
+  addDeclaration?: (target: any, declaration: any) => void;
   lexComment?: () => {};
   lexAction?: () => {};
   prepareString?: () => {};
@@ -122,6 +122,7 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       }
     }
     this.moduleInclude = grammar.moduleInclude || '';
+    this.actionInclude = [this.moduleInclude, this.actionInclude].filter(Boolean).join('\n');
 
     this.DEBUG = options.debug || false;
     this.parser = this.processGrammar();

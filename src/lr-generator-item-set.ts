@@ -1,5 +1,4 @@
 import { LRGeneratorItem } from './lr-generator-item';
-import { LRGeneratorCollection } from './lr-generator-collection';
 
 export interface IHash {
   [id: string]: boolean;
@@ -13,7 +12,7 @@ export class LRGeneratorItemSet<T extends LRGeneratorItem = LRGeneratorItem> {
   predecessors: { [symbol: string]: LRGeneratorItemSet<T> } = {};
   reductions: LRGeneratorItem[];
   goes: IHashArray;
-  edges: { [symbol: string]: LRGeneratorCollection } = {};
+  edges: { [symbol: string]: number } = {};
   shifts: boolean;
   inadequate: boolean;
   hash_: IHash;
@@ -35,11 +34,11 @@ export class LRGeneratorItemSet<T extends LRGeneratorItem = LRGeneratorItem> {
     return this;
   }
 
-  addEdge(symbol: string, state: LRGeneratorCollection) {
+  addEdge(symbol: string, state: number) {
     this.edges[symbol] = state;
   }
 
-  getEdge(symbol: string): LRGeneratorCollection {
+  getEdge(symbol: string): number {
     return this.edges[symbol];
   }
 

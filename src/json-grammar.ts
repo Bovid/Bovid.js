@@ -14,6 +14,7 @@ export interface JsonLexerGrammar {
   rules: JsonLexerRule[];
   macros?: { [name: string]: string };
   startConditions?: { [name: string]: number };
+  initialState?: string;
   options?: { [name: string]: JsonValue };
   actionInclude?: string;
   moduleInclude?: string;

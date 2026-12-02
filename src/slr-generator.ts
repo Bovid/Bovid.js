@@ -7,7 +7,7 @@ export class SLRGenerator<GrammarType extends IGrammar> extends LRGenerator<Gram
     this.computeLookAheads();
     this.buildTable();
   }
-  lookAheads(state, item) {
+  lookAheads(state: import('./lr-generator-item-set').LRGeneratorItemSet, item: import('./lr-generator-item').LRGeneratorItem): string[] {
     return this.nonTerminals[item.production.symbol].follows;
   }
 

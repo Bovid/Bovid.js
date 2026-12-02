@@ -31,8 +31,60 @@ describe('LexerGenerator', () => {
     expect(() => new LexerGenerator({ macros: { a: '{b}', b: '{a}' }, rules: [] })).toThrow(/recursive/i);
   });
 
-  it('rejects lexer states which the runtime does not support', () => {
-    expect(() => new LexerGenerator({ rules: [[['INITIAL'], 'a', "return 'A';"]] })).toThrow(/state/i);
+  it('matches unqualified rules in INITIAL and inclusive states, but not exclusive states', () => {
+    const lexer = new LexerGenerator({
+      startConditions: { inclusive: 0, exclusive: 1 },
+      rules: [
+        ['[a-z]+', "return 'WORD';"],
+        [['exclusive'], '[a-z]+', "return 'EXCLUSIVE_WORD';"],
+      ],
+    }).lexer;
+
+    lexer.setInput('hello', {});
+    expect(lexer.lex()).toBe('WORD');
+    lexer.setInput('hello', {});
+    lexer.begin('inclusive');
+    expect(lexer.stateStackSize()).toBe(2);
+    expect(lexer.popState()).toBe('inclusive');
+    lexer.begin('inclusive');
+    expect(lexer.lex()).toBe('WORD');
+    lexer.setInput('hello', {});
+    lexer.begin('exclusive');
+    expect(lexer.lex()).toBe('EXCLUSIVE_WORD');
+  });
+
+  it('supports wildcard rules, nested states, and reset on new input', () => {
+    const lexer = new LexerGenerator({
+      startConditions: { exclusive: 1 },
+      rules: [
+        [['*'], '\\+', "return 'PLUS';"],
+        [['exclusive'], '[a-z]+', "return 'WORD';"],
+      ],
+    }).lexer;
+
+    lexer.setInput('+', {});
+    lexer.pushState('exclusive');
+    expect(lexer.topState()).toBe('exclusive');
+    expect(lexer.lex()).toBe('PLUS');
+    expect(lexer.popState()).toBe('exclusive');
+    expect(lexer.topState()).toBe('INITIAL');
+
+    lexer.pushState('exclusive');
+    lexer.setInput('?', {});
+    expect(lexer.topState()).toBe('INITIAL');
+    expect(() => lexer.begin('missing')).toThrow(/unknown.*state/i);
+    expect(() => lexer.popState()).toThrow(/initial lexer state/i);
+  });
+
+  it('rejects rules referencing undeclared lexer states', () => {
+    expect(() => new LexerGenerator({ rules: [[['missing'], 'a', "return 'A';"]] })).toThrow(/unknown.*state/i);
+  });
+
+  it('runs explicit end-of-input rules once', () => {
+    const lexer = new LexerGenerator({ rules: [['$', "return 'EOF';"]] }).lexer;
+    lexer.setInput('', {});
+    expect(lexer.lex()).toBe('EOF');
+    expect(lexer.lex()).toBe('');
   });
 
   it('does not expand escaped macros or references inside character classes', () => {

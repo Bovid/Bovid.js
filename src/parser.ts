@@ -21,10 +21,10 @@ export interface ITerminals {
   [id: string]: number;
 }
 
-interface IParserYY<OutputType> extends IYY {
+export interface IParserYY<OutputType> extends IYY {
+  [key: string]: any;
   lexer: ILexer;
   parser: Parser<OutputType>;
-  parseError?: Error;
 }
 
 interface IParseError {
@@ -68,7 +68,7 @@ export class Parser<OutputType> {
   vstack: (string | null)[] = [null];
   lstack: (IYYLoc | null)[] = [];
   lexer: ILexer;
-  // yy: Partial<IParserYY<OutputType>>;
+  yy: Partial<IParserYY<OutputType>> = {};
 
   constructor(performAction: (parserAction: IParserAction<OutputType>) => undefined | OutputType, lexer: ILexer, dict: IDictionary) {
     this.performAction = performAction;
@@ -112,7 +112,7 @@ export class Parser<OutputType> {
   }
 
 
-  parse(input: string): OutputType | boolean {
+  parse(input: string, yy: Partial<IParserYY<OutputType>> = {}): OutputType | boolean {
     let stack = this.stack = [0],
         tstack = this.tstack = [], // token stack
         vstack: (null | string)[] = this.vstack = [null], // semantic value stack
@@ -123,13 +123,11 @@ export class Parser<OutputType> {
         yyleng = 0,
         recovering = 0;
 
-    const args = lstack.slice.call(arguments, 1);
-
-    //this.reductionCount = this.shiftCount = 0;
     const { lexer, } = this;
     let sharedState = {
       yy: {
-        // ...this.yy,
+        ...this.yy,
+        ...yy,
         lexer,
         parser: this,
       } as IParserYY<OutputType>

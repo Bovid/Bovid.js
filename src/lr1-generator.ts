@@ -12,18 +12,18 @@ export class LR1Generator<GrammarType extends IGrammar> extends LRGenerator<Gram
     this.buildTable();
   }
 
-  closureOperation(itemSet /*, closureSet*/ ) {
-    let closureSet = new LRGeneratorItemSet();
+  closureOperation(itemSet: LRGeneratorItemSet<LR1GeneratorItem> /*, closureSet*/ ) {
+    const closureSet = new LRGeneratorItemSet<LR1GeneratorItem>();
 
-    let _set = itemSet,
-      itemQueue;
+    let _set: LRGeneratorItemSet<LR1GeneratorItem> | LR1GeneratorItem[] = itemSet;
+    let itemQueue: LR1GeneratorItem[];
 
     do {
       itemQueue = [];
       closureSet.concat(_set);
       _set.forEach((item) => {
         const symbol = item.markedSymbol;
-        let b, r;
+        let b: string[], r: string[];
 
         // if token is a nonterminal, recursively add closures
         if (symbol && this.nonTerminals[symbol]) {
@@ -50,7 +50,7 @@ export class LR1Generator<GrammarType extends IGrammar> extends LRGenerator<Gram
     return closureSet;
   }
 
-  lookAheads(state, item) {
+  lookAheads(_state: LRGeneratorItemSet<LR1GeneratorItem>, item: LR1GeneratorItem): string[] {
     return item.follows;
   }
 

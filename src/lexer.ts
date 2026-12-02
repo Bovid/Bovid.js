@@ -4,16 +4,20 @@ const EOF = '';
 
 export type LexerStateRule = [string[], string, string];
 export type LexerRule = [string, string];
-export type LexerRules = /*any[][] | */Array<(LexerStateRule | LexerRule)[]>;
+export type LexerRules = Array<LexerStateRule | LexerRule>;
 export interface ILexerMacros {
   [name: string]: string;
 }
 
 export interface ILexerOptions {
   ranges?: boolean;
-  rules: LexerRules;
+  rules: RegExp[];
   macros: ILexerMacros;
   actionInclude?: () => any | string;
+  startConditions?: { [name: string]: number };
+  ruleConditions?: Array<string[] | null>;
+  eofRules?: boolean[];
+  initialState?: string;
 }
 
 export interface ILexer {
@@ -26,6 +30,12 @@ export interface ILexer {
   yyleng: number;
   yytext: string | null;
   showPosition: () => string;
+  begin: (condition: string) => void;
+  pushState: (condition: string) => void;
+  popState: () => string;
+  topState: () => string;
+  stateStackSize: () => number;
+  generateModule?: () => string;
 }
 
 export type LexerPerformAction = (ruleIndex: number) => string | number | undefined;
@@ -36,6 +46,7 @@ export class Lexer implements ILexer {
   _more: boolean = false;
   yytext: string | null = null;
   rules: RegExp[] = [];
+  conditionStack: string[] = ['INITIAL'];
   match: string = '';
   yylineno: number = -1;
   matches: RegExpMatchArray | null = null;
@@ -79,7 +90,9 @@ export class Lexer implements ILexer {
     if (this.done) {
         return EOF;
     }
-    if (!this._input) this.done = true;
+    const input = this._input || EOF;
+    const atEOF = input === EOF;
+    if (atEOF) this.done = true;
 
     let token,
         match,
@@ -89,12 +102,11 @@ export class Lexer implements ILexer {
         this.match = '';
     }
     for (let i = 0; i < this.rules.length; i++) {
-      if (!this._input) {
-        return EOF;
-      }
-      match = this._input.match(this.rules[i]);
+      if (!this.ruleIsActive(i)) continue;
+      if (atEOF && !this.options.eofRules?.[i]) continue;
+      match = input.match(this.rules[i]);
       if (match && match.index === 0) {
-          if (!match[0].length) {
+          if (!match[0].length && (!atEOF || !this.options.eofRules?.[i])) {
             throw new Error('Lexical error: rule matched an empty string.');
           }
           lines = match[0].match(/\n/g);
@@ -117,10 +129,10 @@ export class Lexer implements ILexer {
             this._yylloc.range = [this.matched.length, this.matched.length + match[0].length];
           }
           this._more = false;
-          this._input = this._input.slice(match[0].length);
+          this._input = input.slice(match[0].length);
           this.matched += match[0];
           token = this.performAction.length >= 2
-            ? (this.performAction as any).call(this, this.yy, this, i, 'INITIAL')
+            ? (this.performAction as any).call(this, this.yy, this, i)
             : this.performAction(i);
           if (token !== undefined && token !== null && token !== '') {
             return token;
@@ -175,6 +187,46 @@ export class Lexer implements ILexer {
     this.matches = null;
     this._yylloc = { firstLine: 1, lastLine: 1, firstColumn: 0, lastColumn: 0 };
     if (this.options.ranges) this._yylloc.range = [0, 0];
+    const initialState = this.options.initialState || 'INITIAL';
+    this.validateCondition(initialState);
+    this.conditionStack = [initialState];
+  }
+
+  begin(condition: string): void {
+    this.validateCondition(condition);
+    this.conditionStack.push(condition);
+  }
+
+  pushState(condition: string): void {
+    this.begin(condition);
+  }
+
+  popState(): string {
+    if (this.conditionStack.length <= 1) {
+      throw new Error('Cannot pop the initial lexer state.');
+    }
+    return this.conditionStack.pop() as string;
+  }
+
+  topState(): string {
+    return this.conditionStack[this.conditionStack.length - 1] || 'INITIAL';
+  }
+
+  stateStackSize(): number {
+    return this.conditionStack.length;
+  }
+
+  private validateCondition(condition: string): void {
+    if (condition !== 'INITIAL' && !Object.prototype.hasOwnProperty.call(this.options.startConditions || {}, condition)) {
+      throw new Error(`Unknown lexer state: ${condition}`);
+    }
+  }
+
+  private ruleIsActive(ruleIndex: number): boolean {
+    const state = this.topState();
+    const conditions = this.options.ruleConditions?.[ruleIndex];
+    if (conditions) return conditions.includes(state);
+    return state === 'INITIAL' || !(this.options.startConditions || {})[state];
   }
 }
 

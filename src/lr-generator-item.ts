@@ -4,11 +4,11 @@ export class LRGeneratorItem {
   production: Production;
   id: string | number;
   dotPosition: number;
-  follows: (number | string)[];
+  follows: string[];
   predecessor?: number;
   markedSymbol: string;
 
-  constructor(production: Production, dot: number = 0, f: (number | string)[] = [], predecessor?: number) {
+  constructor(production: Production, dot: number = 0, f: string[] = [], predecessor?: number) {
     this.production = production;
     this.dotPosition = dot;
     this.follows = f;

@@ -1,6 +1,10 @@
+/// <reference path="./external-modules.d.ts" />
 import JSONSelect from 'JSONSelect';
 import esprima from 'esprima';
 import escodegen from 'escodegen';
+import * as fs from 'fs';
+import * as path from 'path';
+import { version } from '../package.json';
 
 import { LookaheadGenerator } from './lookahead-generator';
 import { LRGeneratorItem } from './lr-generator-item';
@@ -12,9 +16,9 @@ import { GeneratorResolution } from './generator-resolution';
 import { Production } from './production';
 import { GeneratorAction } from './generator-action';
 import { GeneratorOperator } from './generator-operator';
-import { IGrammar } from './abstract-parser-generator';
+import { IGrammar, IOptions } from './abstract-parser-generator';
 
-export interface ILRGeneratorOptions {
+export interface ILRGeneratorOptions extends IOptions {
   noDefaultResolve?: boolean;
   moduleName?: string;
   moduleMain?: string;
@@ -27,6 +31,10 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
   defaultActions: any;
   Item: typeof LRGeneratorItem = LRGeneratorItem;
   ItemSet: typeof LRGeneratorItemSet = LRGeneratorItemSet;
+
+  lookAheads(_state: LRGeneratorItemSet, _item: LRGeneratorItem): string[] {
+    return this.terminals;
+  }
 
   // Function that extends an object with the given value for all given keys
   // e.g., o([1, 3, 4], [6, 7], { x: 1, y: 2 }) = { 1: [6, 7]; 3: [6, 7], 4: [6, 7], x: 1, y: 2 }
@@ -44,7 +52,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
       const row: { [symbol: number]: number | number[] } = {};
       table.push(row);
       for (const symbol in state.edges) {
-        const target = state.edges[symbol] as any as number;
+        const target = state.edges[symbol];
         row[this.symbols_[symbol]] = this.nonTerminals[symbol] ? target : [1, target];
       }
       state.forEach(item => {
@@ -232,7 +240,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
         }
       });
 
-      var allterms = this.lookAheads ? false : this.terminals;
+      const allterms = false;
 
       // set reductions and resolve potential conflicts
       itemSet.reductions.forEach((item, j) => {
@@ -240,11 +248,11 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
         const terminals = allterms || this.lookAheads(itemSet, item);
 
         terminals.forEach((stackSymbol) => {
-          action = state[this.symbols_[stackSymbol]];
+          action = state[this.symbols_[stackSymbol]] || new GeneratorAction(null);
           const operator = operators[stackSymbol];
 
           // Reading a terminal and current position is at the end of a production, try to reduce
-          if (action.isEndOfProduction) {
+          if (action.isShift || action.isReduce) {
             const resolution = this.resolveConflict(
               item.production,
               stackSymbol,
@@ -252,6 +260,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
               new GeneratorAction(item.production).reduce(),
               action
             );
+            resolution.state = k;
             this.resolutions.push(resolution);
             if (resolution.bydefault) {
               this.conflicts++;
@@ -268,7 +277,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
           } else {
             action = new GeneratorAction(item.production).reduce();
           }
-          if (action.state) {
+          if (action.state !== null) {
             state[this.symbols_[stackSymbol]] = action;
           } else if (action.isNonAssociative) {
             state[this.symbols_[stackSymbol]] = undefined;
@@ -281,7 +290,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
       this.warn("\nStates with conflicts:");
       conflictedStates.forEach((state) => {
         this.warn(`State ${state.stateIndex}`);
-        this.warn('  ', state.itemSet.join("\n  "));
+        this.warn('  ', state.itemSet._items.map(String).join("\n  "));
       });
     }
 
@@ -308,7 +317,7 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
   resolveConflict(
     production: Production,
     stackSymbol: string,
-    operator: GeneratorOperator,
+    operator: GeneratorOperator | undefined,
     reduce: GeneratorAction,
     shift: GeneratorAction
   ) {
@@ -316,6 +325,8 @@ export abstract class LRGenerator<GrammarType extends IGrammar> extends Lookahea
       s = 1, // shift
       r = 2, // reduce
       a = 3; // accept
+    resolution.reduce = reduce;
+    resolution.shift = shift;
 
     if (shift.isReduce) {
       resolution.msg = "Resolve R/R conflict (use first production declared in grammar.)";
@@ -388,7 +399,7 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
     return out;
   }
 
-  generateModule(opt) {
+  generateModule(opt: ILRGeneratorOptions = {}) {
     opt = Object.assign({}, this.options, opt);
     var moduleName = opt.moduleName || "parser";
     var out = "/* parser generated by bovid " + version + " */\n"
@@ -493,7 +504,7 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
     return out;
   }
 
-  generate(opt: ILRGeneratorOptions) {
+  generate(opt: ILRGeneratorOptions = {}) {
     opt = { ...this.options, ...opt };
     let code = "";
 
@@ -520,9 +531,10 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
   // - module.commonCode: initialization code that should be placed before the module
   // - module.moduleCode: code that creates the module object
   generateModule_() {
+    const parser = this.parser;
     let parseFn = String(parser.parse);
     if (!this.hasErrorRecovery) {
-      parseFn = this.removeErrorRecovery(parseFn);
+      parseFn = LRGenerator.removeErrorRecovery(parseFn);
     }
 
     if (this.options['token-stack']) {
@@ -530,8 +542,8 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
     }
 
     // Generate code with fresh variable names
-    nextVariableId = 0;
-    var tableCode = this.generateTableCode(this.table);
+    this.nextVariableId = 0;
+    var tableCode = this.generateTableCode(parser.table || this.table);
 
     // Generate the initialization code
     var commonCode = tableCode.commonCode;
@@ -539,15 +551,15 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
     // Generate the module creation code
     var moduleCode = "{";
     moduleCode += [
-      "trace: " + String(this.trace || parser.trace),
+      "trace: " + String(this.trace),
       "yy: {}",
       "symbols_: " + JSON.stringify(this.symbols_),
       "terminals_: " + JSON.stringify(this.terminals_).replace(/"([0-9]+)":/g,"$1:"),
       "productions_: " + JSON.stringify(this.productions_),
-      "performAction: " + String(this.performAction),
+      "performAction: " + String(parser.performAction),
       "table: " + tableCode.moduleCode,
       "defaultActions: " + JSON.stringify(this.defaultActions).replace(/"([0-9]+)":/g,"$1:"),
-      "parseError: " + String(this.parseError || (this.hasErrorRecovery ? traceParseError : parser.parseError)),
+      "parseError: " + String(parser.parseError),
       "parse: " + parseFn
     ].join(",\n");
     moduleCode += "};";
@@ -556,16 +568,19 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
   }
 
   // returns parse function without error recovery code
-  static removeErrorRecovery(fn) {
+  static removeErrorRecovery(fn: string): string {
     var parseFn = fn;
     try {
-      var ast = esprima.parse(parseFn);
-
-      var labeled = JSONSelect.match(':has(:root > .label > .name:val("_handle_error"))', ast);
-      var reduced_code = labeled[0].body.consequent.body[3].consequent.body;
-      reduced_code[0] = labeled[0].body.consequent.body[1];   // remove the line: error_rule_depth = locateNearestErrorRecoveryRule(state);
-      reduced_code[4].expression.arguments[1].properties.pop(); // remove the line: 'recoverable: error_rule_depth !== false'
-      labeled[0].body.consequent.body = reduced_code;
+      const ast = esprima.parse(parseFn);
+      const labeled = JSONSelect.match(':has(:root > .label > .name:val("_handle_error"))', ast)[0];
+      const handlerNode = labeled && labeled.body && !Array.isArray(labeled.body) ? labeled.body : undefined;
+      const handler = handlerNode && handlerNode.consequent && handlerNode.consequent.body;
+      const reducedCode = handler && handler[3] && handler[3].consequent && handler[3].consequent.body;
+      const recoverable = reducedCode && reducedCode[4] && reducedCode[4].expression && reducedCode[4].expression.arguments[1];
+      if (!handler || !reducedCode || !reducedCode[1] || !recoverable || !recoverable.properties) return parseFn;
+      reducedCode[0] = handler[1];
+      recoverable.properties.pop();
+      if (handlerNode && handlerNode.consequent) handlerNode.consequent.body = reducedCode;
 
       return escodegen.generate(ast)
           .replace(/_handle_error:\s?/,"")
@@ -575,16 +590,18 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
     }
   }
 
-  addTokenStack(fn) {
+  addTokenStack(fn: string): string {
     var parseFn = fn;
     try {
-      var ast = esprima.parse(parseFn);
-      var stackAst = esprima.parse(String(this.tokenStackLex)).body[0];
+      const ast = esprima.parse(parseFn);
+      const stackBody = esprima.parse(String(this.tokenStackLex)).body;
+      const stackAst = Array.isArray(stackBody) ? stackBody[0] : undefined;
+      if (!stackAst || !stackAst.id) return parseFn;
       stackAst.id.name = 'lex';
 
-      var labeled = JSONSelect.match(':has(:root > .label > .name:val("_token_stack"))', ast);
-
-      labeled[0].body = stackAst;
+      const labeled = JSONSelect.match(':has(:root > .label > .name:val("_token_stack"))', ast)[0];
+      if (!labeled) return parseFn;
+      labeled.body = stackAst;
 
       return escodegen.generate(ast)
           .replace(/_token_stack:\s?/,"")
@@ -596,36 +613,39 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
 
 
   // lex function that supports token stacks
-  tokenStackLex() {
-    var token;
-    token = tstack.pop() || lexer.lex() || EOF;
+  tokenStackLex(tstack: Array<string | number> = [], lexer: { lex: () => string | number } = this.lexer, eof: string | number = this.EOF): string | number {
+    let token: string | number | undefined = tstack.pop();
+    if (token === undefined || token === '') token = lexer.lex() || eof;
     // if token isn't its numeric value, convert
     if (typeof token !== 'number') {
-      if (token instanceof Array) {
-        tstack = token;
-        token = tstack.pop();
-      }
       token = this.symbols_[token] || token;
     }
-    return token;
+    return token === undefined ? eof : token;
   }
 
   // Generate code that represents the specified parser table
-  generateTableCode(table) {
-    var moduleCode = JSON.stringify(table);
-    var variables = [this.createObjectCode];
+  generateTableCode(table: unknown) {
+    let moduleCode = JSON.stringify(table) || 'null';
+    const variables = [this.createObjectCode];
 
     // Don't surround numerical property name numbers in quotes
     moduleCode = moduleCode.replace(/"([0-9]+)"(?=:)/g, "$1");
 
     // Replace objects with several identical values by function calls
     // e.g., { 1: [6, 7]; 3: [6, 7], 4: [6, 7], 5: 8 } = o([1, 3, 4], [6, 7], { 5: 8 })
-    moduleCode = moduleCode.replace(/\{\d+:[^\}]+,\d+:[^\}]+\}/g, function (object) {
+    moduleCode = moduleCode.replace(/\{\d+:[^\}]+,\d+:[^\}]+\}/g, (object: string) => {
       // Find the value that occurs with the highest number of keys
-      var value, frequentValue, key, keys = {}, keyCount, maxKeyCount = 0,
-          keyValue, keyValues = [], keyValueMatcher = /(\d+):([^:]+)(?=,\d+:|\})/g;
+      let value: string;
+      let frequentValue: string | undefined;
+      let key: string;
+      const keys: { [value: string]: string[] } = {};
+      let keyCount: number;
+      let maxKeyCount = 0;
+      let keyValue: RegExpExecArray | null;
+      const keyValues: string[] = [];
+      const keyValueMatcher = /(\d+):([^:]+)(?=,\d+:|\})/g;
 
-      while ((keyValue = keyValueMatcher.exec(object))) {
+      while ((keyValue = keyValueMatcher.exec(object)) !== null) {
         // For each value, store the keys where that value occurs
         key = keyValue[1];
         value = keyValue[2];
@@ -643,7 +663,7 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
         }
       }
       // Construct the object with a function call if the most frequent value occurs multiple times
-      if (maxKeyCount > 1) {
+      if (maxKeyCount > 1 && frequentValue !== undefined) {
         // Collect all non-frequent values into a remainder object
         for (value in keys) {
           if (value !== frequentValue) {
@@ -660,16 +680,18 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
     });
 
     // Count occurrences of number lists
-    var list;
-    var lists = {};
-    var listMatcher = /\[[0-9,]+\]/g;
+    const lists: { [list: string]: number | string } = {};
+    const listMatcher = /\[[0-9,]+\]/g;
+    let listMatch: RegExpExecArray | null;
 
-    while (list = listMatcher.exec(moduleCode)) {
-      lists[list] = (lists[list] || 0) + 1;
+    while ((listMatch = listMatcher.exec(moduleCode)) !== null) {
+      const list = listMatch[0];
+      const count = lists[list];
+      lists[list] = (typeof count === 'number' ? count : 0) + 1;
     }
 
     // Replace frequently occurring number lists with variables
-    moduleCode = moduleCode.replace(listMatcher, function (list) {
+    moduleCode = moduleCode.replace(listMatcher, (list: string) => {
       var listId = lists[list];
       // If listId is a number, it represents the list's occurrence frequency
       if (typeof listId === 'number') {
@@ -678,11 +700,12 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
           lists[list] = listId = list;
           // If the list occurs frequently, represent it by a newly assigned variable
         } else {
-          lists[list] = listId = this.createVariable();
-          variables.push(listId + '=' + list);
+          const variable = this.createVariable();
+          lists[list] = listId = variable;
+          variables.push(variable + '=' + list);
         }
       }
-      return listId;
+      return String(listId);
     });
 
     // Return the variable initialization code and the table code
@@ -712,16 +735,21 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
     return this.parser;
   }
 
+  trace(message: string): void {
+    this.debugCB?.(message);
+  }
+
   createLegacyParser() {
     const p = eval(this.generateModuleExpr());
 
     // for debugging
     p.productions = this.productions;
 
-    function bind(method) {
-      return () => {
+    const bind = (method: 'generate' | 'generateAMDModule' | 'generateModule' | 'generateCommonJSModule') => {
+      return (...args: unknown[]) => {
         this.lexer = p.lexer;
-        return this[method].apply(this, arguments);
+        const generatorMethod = this[method] as (...values: unknown[]) => unknown;
+        return generatorMethod.apply(this, args);
       };
     }
 
@@ -734,15 +762,21 @@ if (typeof require !== 'undefined' && typeof exports !== 'undefined') {
     return p;
   }
 
-  warn(...parts: string[]) {
-    console.log(parts.join(''));
+  warn(...parts: unknown[]) {
+    console.log(parts.map(String).join(''));
   }
 }
 
-function printAction(a: GeneratorAction, gen) {
-  var s = a.isShift ? 'shift token (then go to state ' + a[1] + ')' :
-      a[0] == 2 ? 'reduce by rule: ' + gen.productions[a[1]] :
-                  'accept' ;
+function printAction(action: GeneratorAction, gen: LRGenerator<IGrammar>): string {
+  if (action.isShift) return `shift token (then go to state ${action.state})`;
+  if (action.isReduce && action.state instanceof Production) {
+    return `reduce by rule: ${gen.productions[action.state.id]}`;
+  }
+  return 'accept';
+}
 
-  return s;
+function commonjsMain(this: { parse(input: string): unknown }, args: string[] = []) {
+  const fs = require('fs');
+  const input = args.length ? fs.readFileSync(args[0], 'utf8') : fs.readFileSync(0, 'utf8');
+  return this.parse(input);
 }

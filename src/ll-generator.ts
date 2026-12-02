@@ -1,16 +1,16 @@
 import { LookaheadGenerator } from './lookahead-generator';
 import { Production } from './production';
-import {IGrammar} from "./abstract-generator";
+import { IGrammar } from "./abstract-parser-generator";
 
 export interface IParseTable {
-  [key: number]: number[];
+  [symbol: string]: { [token: string]: number[] };
 }
 
 export abstract class LLGenerator<GrammarType extends IGrammar> extends LookaheadGenerator<GrammarType> {
   table: IParseTable;
 
-  constructor(g, opt) {
-    super();
+  constructor(g: GrammarType, opt: any = {}) {
+    super(g, opt);
     this.computeLookAheads();
     this.table = this.parseTable(this.productions);
   }
@@ -22,10 +22,11 @@ export abstract class LLGenerator<GrammarType extends IGrammar> extends Lookahea
   parseTable(productions: Production[]): IParseTable {
     const table: IParseTable = {};
     productions.forEach((production, i) => {
-      const row = table[production.symbol] || {},
-        tokens = production.first;
+      const symbol = production.symbol;
+      const row = table[symbol] || {};
+      let tokens = production.first.slice();
       if (this.nullable(production.handle)) {
-        this.union(tokens, this.nonTerminals[production.symbol].follows);
+        tokens = tokens.concat(this.nonTerminals[symbol].follows);
       }
       tokens.forEach((token) => {
         if (row[token]) {

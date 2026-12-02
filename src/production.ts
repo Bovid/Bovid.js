@@ -3,7 +3,7 @@ export class Production {
   handle: string[];
   id: number;
   nullable: boolean;
-  first: number[];
+  first: string[];
   precedence: number;
 
   constructor(symbol: string, handle: string[], id: number) {

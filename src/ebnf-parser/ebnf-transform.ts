@@ -1,5 +1,5 @@
-import { BnfParser } from '../bnf-parser';
-import {BnfGenerator} from "../bnf-parser/bnf-generator";
+import { Parser } from '../parser';
+import { EbnfGenerator } from './ebnf-generator';
 
 export interface ITransformOptions {
     production: string;
@@ -10,9 +10,9 @@ export interface ITransformOptions {
 }
 
 export class EbnfTransformer {
-    bnfParser: BnfParser;
+    bnfParser: Parser<any>;
     constructor() {
-        this.bnfParser = new BnfGenerator().parser;
+        this.bnfParser = new EbnfGenerator().parser;
     }
     transformExpression(e: string[] | string, opts: ITransformOptions, emit: (name: string) => void) {
         let type = e[0];

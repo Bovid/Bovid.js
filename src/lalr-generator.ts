@@ -3,23 +3,24 @@ import { LALRGrammar } from './lalr-grammar';
 import { Production } from './production';
 import { NonTerminal } from './non-terminal';
 import { IGrammar } from './abstract-parser-generator';
+import { IParserTableRow } from './parser';
 
 export interface IHash {
   [name: string]: string;
 }
 
-export abstract class LALRGenerator<GrammarType extends IGrammar> extends LRGenerator<GrammarType> {
+export class LALRGenerator<GrammarType extends IGrammar> extends LRGenerator<GrammarType> {
   terms_: IHash;
-  newg: LALRGrammar;
+  newg: LALRGrammar<IGrammar>;
   inadequateStates: number[];
   onDemandLookAhead: boolean;
   
-  constructor(grammar, options) {
+  constructor(grammar: GrammarType, options: any = {}) {
     super(grammar, options);
     options = options || {};
     this.states = this.canonicalCollection();
     this.terms_ = {};
-    const newg = this.newg = new LALRGrammar(this);
+    const newg = this.newg = new LALRGrammar(this as unknown as IGrammar);
     this.inadequateStates = [];
 
     // if true, only lookAheads in inadequate states are computed (faster, larger table)
@@ -32,30 +33,32 @@ export abstract class LALRGenerator<GrammarType extends IGrammar> extends LRGene
 
     this.table = this.parseTable(this.states);
     this.defaultActions = this.findDefaults(this.table);
+    this.parser.table = this.toParserTable(this.table);
+    this.parser.defaultActions = [];
   }
 
-  lookAheads(state, item) {
+  lookAheads(state: import('./lr-generator-item-set').LRGeneratorItemSet, item: import('./lr-generator-item').LRGeneratorItem): string[] {
     return (!!this.onDemandLookAhead && !state.inadequate) ? this.terminals : item.follows;
   }
 
-  go(p, w) {
-    let q = parseInt(p, 10);
+  go(p: string | number, w: string[]): number {
+    let q = Number(p);
     for (let i = 0; i < w.length; i++) {
-      const next = this.states.get(q).edges[w[i]] as any as number;
+      const next = this.states.get(q).edges[w[i]];
       if (next !== undefined) q = next;
     }
     return q;
   }
 
-  goPath(p, w) {
-    let q = parseInt(p, 10),
-      t,
-      path = [];
+  goPath(p: string | number, w: string[]): { path: string[]; endState: number } {
+    let q = Number(p);
+    let t: string;
+    const path: string[] = [];
     for (let i = 0; i < w.length; i++) {
       t = w[i] ? `${q}:${w[i]}` : '';
       if (t) this.newg.nterms_[t] = q;
       path.push(t);
-      const next = this.states.get(q).edges[w[i]] as any as number;
+      const next = this.states.get(q).edges[w[i]];
       if (next !== undefined) q = next;
       this.terms_[t] = w[i];
     }
@@ -113,13 +116,13 @@ export abstract class LALRGenerator<GrammarType extends IGrammar> extends LRGene
       const state = typeof i === 'number' ? this.states.get(i) : i;
       if (state.reductions.length)
         state.reductions.forEach((item) => {
-          const follows = {};
+          const follows: { [symbol: string]: boolean } = {};
           for (let k = 0; k < item.follows.length; k++) {
             follows[item.follows[k]] = true;
           }
           state.goes[item.production.handle.join(' ')].forEach((symbol) => {
-            newg.nonTerminals[symbol].follows.forEach((symbol) => {
-              const terminal = this.terms_[symbol];
+            newg.nonTerminals[symbol].follows.forEach((followSymbol: string) => {
+              const terminal = this.terms_[followSymbol];
               if (!follows[terminal]) {
                 follows[terminal]=true;
                 item.follows.push(terminal);
@@ -129,5 +132,24 @@ export abstract class LALRGenerator<GrammarType extends IGrammar> extends LRGene
           //this.trace('unioned item', item);
         });
     });
+  }
+
+  private toParserTable(table: import('./lr-table').LRTable): IParserTableRow[] {
+    const rows: IParserTableRow[] = [];
+    Object.keys(table.states).forEach(key => {
+      const state = table.states[Number(key)];
+      const row: IParserTableRow = {};
+      Object.keys(state).forEach(symbol => {
+        if (!/^\d+$/.test(symbol)) return;
+        const action = state[Number(symbol)];
+        if (!action) return;
+        if (action.isShift) row[Number(symbol)] = [1, action.state as number];
+        else if (action.isReduce) row[Number(symbol)] = [2, (action.state as Production).id];
+        else if (action.isAccept) row[Number(symbol)] = [3];
+        else if (typeof action.state === 'number') row[Number(symbol)] = action.state;
+      });
+      rows[state.stateIndex] = row;
+    });
+    return rows;
   }
 }

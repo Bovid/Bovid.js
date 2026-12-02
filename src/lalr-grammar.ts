@@ -2,14 +2,14 @@ import { LookaheadGenerator } from './lookahead-generator';
 import { NonTerminal } from './non-terminal';
 import {IGrammar} from './abstract-parser-generator';
 
-export abstract class LALRGrammar<GrammarType extends IGrammar> extends LookaheadGenerator<GrammarType> {
+export class LALRGrammar<GrammarType extends IGrammar> extends LookaheadGenerator<GrammarType> {
   originalGrammar: GrammarType;
   nonTerminals_: any;
   constructor(originalGrammar: GrammarType) {
-    super();
+    super((originalGrammar as unknown as { grammar: GrammarType }).grammar, originalGrammar.options);
     this.nonTerminals_ = [];
     this.originalGrammar = originalGrammar;
-    this.nonTerminals = [];
+    this.nonTerminals = {};
     this.productions = [];
   }
 
@@ -19,6 +19,6 @@ export abstract class LALRGrammar<GrammarType extends IGrammar> extends Lookahea
       return b.slice(b.indexOf(':') + 1);
     });
 
-    return this.originalGrammar.go(r, B);
+    return this.originalGrammar.go ? this.originalGrammar.go(r, B) : -1;
   }
 }
