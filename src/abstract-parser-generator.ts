@@ -1,33 +1,32 @@
-import { ILexerOptions, Lexer } from './lexer';
+import { ILexer, Lexer } from './lexer';
 import { NonTerminal } from './non-terminal';
 import { Production } from './production';
 import { GeneratorAssoc, GeneratorOperator } from './generator-operator';
+import { GeneratorResolution } from './generator-resolution';
 import {IDictionary, IParserAction, Parser} from './parser';
 import { LexerGenerator } from './lexer-generator';
+import { JsonGrammar, JsonProduction } from './json-grammar';
 
 export interface IPrecedenceSpecific extends String {
   prec?: string;
 }
 
-export interface IGrammar {
-  parseParams?: string[];
-  options?: any;
-  actionInclude?: () => {} | string;
-  moduleInclude?: string;
-  tokens?: string | string[];
-  lex?: ILexerOptions;
-  bnf: any;
-  ebnf?: any;
+export interface IGrammar extends Omit<JsonGrammar, 'bnf'> {
+  bnf: NonNullable<JsonGrammar['bnf']>;
   operator?: string[];
-  operators?: string[][];
-  start?: string;
-  startSymbol?: string;
   startConditions?: { [name: string]: number };
-  go(r: string, B: string[]): number
+  go?(r: string, B: string[]): number;
 }
 
 export interface IOptions {
   debug?: boolean;
+  type?: string;
+  noDefaultResolve?: boolean;
+  moduleName?: string;
+  moduleMain?: string;
+  moduleType?: string;
+  'token-stack'?: boolean;
+  [option: string]: unknown;
 }
 
 export interface IYYOptions {
@@ -72,11 +71,11 @@ export type ParserPerformAction = () => {}
 
 export abstract class AbstractParserGenerator<OutputType, GrammarType extends IGrammar> {
   debugCB?: (msg: string) => void;
-  operators: { [key: string]: { precedence: number; }; } = {};
+  operators: { [key: string]: GeneratorOperator } = {};
   productions: Production[] = [];
   productions_: Array<number | number[]> = [];
   conflicts: number = 0;
-  resolutions: number[][] = [];
+  resolutions: GeneratorResolution[] = [];
   options: IOptions;
   parseParams: string[] = [];
   yy: IYY;
@@ -96,7 +95,7 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
   Parser: typeof Parser = Parser;
   LexerGenerator: typeof LexerGenerator = LexerGenerator;
   parser: Parser<OutputType>;
-  lexer!: Lexer;
+  lexer!: ILexer;
   grammar: GrammarType;
   
   constructor(grammar: GrammarType, opt: any = null, debugCB?: (msg: string) => void) {
@@ -263,7 +262,7 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
     return (action: IParserAction<OutputType>) => performAction.call(action.yyval, action.yytext, action.yyleng, action.yylineno, action.yy, action.action, action.vstack, action.lstack);
   }
 
-  buildParserDictionary(bnf: { [key: string]: string | string[] }): IDictionary {
+  buildParserDictionary(bnf: NonNullable<JsonGrammar['bnf']>): IDictionary {
     this.symbolId = 1;
 
     this.hasErrorRecovery = false; // has error recovery
@@ -282,7 +281,7 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
       if (!bnf.hasOwnProperty(symbol)) continue;
 
       const unparsedProds = bnf[symbol];
-      let prods: string[];
+      let prods: JsonProduction[];
       if (typeof unparsedProds === 'string') {
         prods = unparsedProds.split(/\s*\|\s*/g);
       } else {
@@ -308,12 +307,20 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
     };
   }
 
-  buildProduction(symbol: string, handle: string | string[] | string[][]) {
+  buildProduction(symbol: string, handle: JsonProduction) {
     let r: Production | null = null, rhs: string[], i;
     if (Array.isArray(handle)) {
-      rhs = (typeof handle[0] === 'string') ?
-        (handle[0].trim() ? handle[0].trim().split(/\s+/) : []) :
-        handle[0].slice(0);
+      if ((typeof handle[0] !== 'string' &&
+            (!Array.isArray(handle[0]) || !handle[0].every(part => typeof part === 'string'))) ||
+          handle.length > 3 ||
+          (handle[1] !== undefined && typeof handle[1] !== 'string' &&
+            (typeof handle[1] !== 'object' || handle[1] === null || Array.isArray(handle[1]))) ||
+          (handle[2] !== undefined && (typeof handle[1] !== 'string' ||
+            typeof handle[2] !== 'object' || handle[2] === null || Array.isArray(handle[2])))) {
+        throw new Error(`Invalid production for ${symbol}.`);
+      }
+      rhs = typeof handle[0] === 'string' ?
+        (handle[0].trim() ? handle[0].trim().split(/\s+/) : []) : handle[0].slice();
 
       for (i=0; i<rhs.length; i++) {
         if (rhs[i] === 'error') this.hasErrorRecovery = true;
@@ -382,8 +389,8 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
         rhs = rhs.map((e, i) => { return e.replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '') });
         r = new Production(symbol, rhs, this.productions.length + 1);
         // precedence specified also
-        const pSpec = (handle[2] as unknown) as IPrecedenceSpecific | undefined;
-        if (pSpec && pSpec.prec) {
+        const pSpec = handle[2];
+        if (pSpec && typeof pSpec !== 'string' && !Array.isArray(pSpec) && pSpec.prec && this.operators[pSpec.prec]) {
           r.precedence = this.operators[pSpec.prec].precedence;
         }
       } else {
@@ -391,8 +398,8 @@ export abstract class AbstractParserGenerator<OutputType, GrammarType extends IG
         rhs = rhs.map((e, i) => { return e.replace(/\[[a-zA-Z_][a-zA-Z0-9_-]*\]/g, '') });
         // only precedence specified
         r = new Production(symbol, rhs, this.productions.length + 1);
-        const pSpec = (handle[1] as unknown) as IPrecedenceSpecific | undefined;
-        if (pSpec && pSpec.prec && this.operators[pSpec.prec]) {
+        const pSpec = handle[1];
+        if (pSpec && typeof pSpec !== 'string' && !Array.isArray(pSpec) && pSpec.prec && this.operators[pSpec.prec]) {
           r.precedence = this.operators[pSpec.prec].precedence;
         }
       }

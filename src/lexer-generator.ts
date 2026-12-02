@@ -1,5 +1,6 @@
 import { ILexerMacros, ILexerOptions, Lexer, LexerPerformAction } from './lexer';
 import { ITerminals } from './parser';
+import { JsonLexerGrammar } from './json-grammar';
 
 export type JsonLexerRule = [string, string] | [string[], string, string];
 
@@ -46,7 +47,7 @@ export class LexerGenerator {
   rules: RegExp[];
   private yy: object = {};
 
-  constructor(options: JsonLexerOptions | ILexerOptions, tokens: ITerminals = {}) {
+  constructor(options: JsonLexerOptions | ILexerOptions | JsonLexerGrammar, tokens: ITerminals = {}) {
     // ILexerOptions currently describes runtime rules differently from JSON rules.
     this.options = options as unknown as JsonLexerOptions;
     this.rules = this.buildRules(this.options.rules, this.options.macros || {});

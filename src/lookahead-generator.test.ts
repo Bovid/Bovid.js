@@ -1,6 +1,8 @@
 import { LookaheadGenerator } from './lookahead-generator';
+import { IGrammar } from './abstract-parser-generator';
+import ebnfGrammar from './ebnf-parser/grammar.json';
 
-class TestGenerator extends LookaheadGenerator<any> {}
+class TestGenerator extends LookaheadGenerator<IGrammar> {}
 
 describe('grammar initialization and lookahead sets', () => {
   const grammar = {
@@ -55,5 +57,28 @@ describe('grammar initialization and lookahead sets', () => {
   it('rejects invalid start symbols and empty grammars', () => {
     expect(() => new TestGenerator({ bnf: {}, start: 'S' }, {})).toThrow('at least one rule');
     expect(() => new TestGenerator({ bnf: { S: 'a' }, start: 'missing' }, {})).toThrow('startSymbol');
+  });
+
+  it('initializes productions from the bundled EBNF JSON grammar', () => {
+    const generator = new TestGenerator(ebnfGrammar, {});
+    generator.computeLookAheads();
+    expect(generator.startSymbol).toBe('production');
+    expect(generator.nonTerminals.expression.productions.map(production => production.handle))
+      .toEqual([['symbol'], ['(', 'handle_list', ')']]);
+    expect(generator.nonTerminals.suffix.productions[0].handle).toEqual([]);
+    expect(generator.nonTerminals.suffix.nullable).toBe(true);
+    expect(generator.first('expression')).toEqual(expect.arrayContaining(['symbol', '(']));
+    expect(generator.lexer).toBeDefined();
+  });
+
+  it('accepts a production with a pre-tokenized right-hand side', () => {
+    const generator = new TestGenerator({ bnf: { S: [[['a', 'b'], 'return $1;']] } }, {});
+    expect(generator.productions[1].handle).toEqual(['a', 'b']);
+  });
+
+  it('rejects malformed serialized production arrays', () => {
+    expect(() => new TestGenerator({ bnf: { S: [[]] } }, {})).toThrow('Invalid production for S');
+    expect(() => new TestGenerator({ bnf: { S: [['a', { prec: 'x' }, { prec: 'y' }]] } }, {}))
+      .toThrow('Invalid production for S');
   });
 });

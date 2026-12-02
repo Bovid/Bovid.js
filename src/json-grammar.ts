@@ -7,7 +7,7 @@ export interface JsonProductionOptions {
 
 // JSON imports infer arrays rather than tuples, so these types describe the
 // elements without enforcing the order or length of each serialized rule.
-export type JsonProduction = string | (string | JsonProductionOptions)[];
+export type JsonProduction = string | (string | string[] | JsonProductionOptions)[];
 export type JsonLexerRule = (string | string[])[];
 
 export interface JsonLexerGrammar {
@@ -24,8 +24,8 @@ export interface JsonGrammar {
   author?: string;
   lex?: JsonLexerGrammar;
   tokens?: string | string[];
-  bnf?: { [name: string]: JsonProduction[] };
-  ebnf?: { [name: string]: JsonProduction[] };
+  bnf?: { [name: string]: string | JsonProduction[] };
+  ebnf?: { [name: string]: string | JsonProduction[] };
   operators?: string[][];
   start?: string;
   startSymbol?: string;
