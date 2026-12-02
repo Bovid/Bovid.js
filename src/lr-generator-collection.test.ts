@@ -25,4 +25,13 @@ describe('LR item sets and collections', () => {
     expect(states.hasItemSet(equivalent)).toBe(true);
     expect(states.indexOf(equivalent)).toBe(0);
   });
+
+  it('keeps item sets unique when adding equivalent items', () => {
+    const set = new LRGeneratorItemSet([item(1), item(1)]);
+    set.push(item(1));
+    set.concat([item(1), item(2), item(2)]);
+    set.concat(set);
+    expect(set._items.map(value => value.id).sort()).toEqual([item(1).id, item(2).id].sort());
+    expect(set.valueOf()).toBe(new LRGeneratorItemSet([item(2), item(1)]).valueOf());
+  });
 });

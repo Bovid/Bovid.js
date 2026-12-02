@@ -20,23 +20,18 @@ export class LRGeneratorItemSet<T extends LRGeneratorItem = LRGeneratorItem> {
   _items: T[];
 
   constructor(items: T[] = []) {
-    this._items = items;
+    this._items = [];
     this.reductions = [];
     this.goes = {};
     this.shifts = false;
     this.inadequate = false;
     this.hash_ = {};
-    for (var i = this._items.length - 1; i >= 0; i--) {
-      this.hash_[this._items[i].id.toString()] = true; //i;
-    }
+    items.forEach(item => this.push(item));
   }
 
   concat(_set: LRGeneratorItemSet<T> | T[]): this {
     const a = _set instanceof LRGeneratorItemSet ? _set._items : _set;
-    for (let i = a.length - 1; i >= 0; i--) {
-      this.hash_[a[i].id] = true; //i;
-    }
-    this._items = [...this._items, ...a]
+    a.forEach(item => this.push(item));
     return this;
   }
 
@@ -53,6 +48,7 @@ export class LRGeneratorItemSet<T extends LRGeneratorItem = LRGeneratorItem> {
   }
 
   push(item: T) {
+    if (this.contains(item)) return this._items.length;
     this.hash_[item.id] = true;
     return this._items.push(item);
   }
