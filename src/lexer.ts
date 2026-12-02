@@ -35,7 +35,7 @@ export class Lexer implements ILexer {
   _input: string | null = null;
   _more: boolean = false;
   yytext: string | null = null;
-  rules: LexerRules = [];
+  rules: RegExp[] = [];
   match: string = '';
   yylineno: number = -1;
   matches: RegExpMatchArray | null = null;
@@ -59,22 +59,22 @@ export class Lexer implements ILexer {
   }
   constructor(performAction: LexerPerformAction, options: ILexerOptions) {
     this.options = options;
+    this.rules = options.rules as unknown as RegExp[];
     // this.performAction = new Function('yy', 'yy_', '$avoiding_name_collisions', 'YY_START'); //TODO finish
     this.performAction = performAction;
   }
 
   // return next match that has a token
   lex(): string {
-    const r = this.next();
-    if (typeof r !== 'undefined') {
-        return r;
-    } else {
-        return this.lex();
-    }
+    let r: string | undefined;
+    do {
+      r = this.next();
+    } while (typeof r === 'undefined');
+    return r;
   }
 
   // return next match in input
-  next(): string {
+  next(): string | undefined {
     if (this.done) {
         return EOF;
     }
@@ -88,32 +88,39 @@ export class Lexer implements ILexer {
         this.match = '';
     }
     for (let i = 0; i < this.rules.length; i++) {
-      if (!this._input) return EOF;
-        match = this._input.match(this.rules[i]);
-        if (match) {
-            lines = match[0].match(/\n/g);
-            if (lines) this.yylineno += lines.length;
-            this.yytext += match[0];
-            this.match += match[0];
-            this.matches = match;
-            this.yyleng = this.yytext?.length || 0;
-            this._more = false;
-            this._input = this._input.slice(match[0].length);
-            this.matched += match[0];
-            token = this.performAction(i);
-            if (token) {
-              return token;
-            }
-            else {
-              return EOF;
-            }
+      if (!this._input) {
+        return EOF;
+      }
+      match = this._input.match(this.rules[i]);
+      if (match && match.index === 0) {
+          if (!match[0].length) {
+            throw new Error('Lexical error: rule matched an empty string.');
+          }
+          lines = match[0].match(/\n/g);
+          if (lines) {
+            this.yylineno += lines.length;
+          }
+          this.yytext += match[0];
+          this.match += match[0];
+          this.matches = match;
+          this.yyleng = this.yytext?.length || 0;
+          this._more = false;
+          this._input = this._input.slice(match[0].length);
+          this.matched += match[0];
+          token = this.performAction(i);
+          if (token) {
+            return token;
+          }
+          else {
+            return undefined;
+          }
         }
     }
     if (this._input === EOF) {
         return EOF;
     } else {
         this.parseError('Lexical error on line '+(this.yylineno+1)+'. Unrecognized text.\n'+this.showPosition(), 
-                {text: "", token: null, line: this.yylineno});
+                {text: "", token: null, line: this.yylineno, loc: this.yylloc, expected: [], recoverable: false});
     }
     return EOF;
   }
